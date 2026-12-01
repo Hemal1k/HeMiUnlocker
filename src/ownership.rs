@@ -13,18 +13,23 @@ use crate::procs::wide;
 use crate::unlock::{name_of, relaunch_elevated};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_NOT_ALL_ASSIGNED, ERROR_SUCCESS, GetLastError, HANDLE, LUID, LocalFree};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_NOT_ALL_ASSIGNED, ERROR_SUCCESS, GetLastError, HANDLE, LUID, LocalFree,
+};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-    ConvertStringSidToSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, SetEntriesInAclW,
-    SetNamedSecurityInfoW, TRUSTEE_IS_GROUP, TRUSTEE_IS_SID, TRUSTEE_W,
+    ConvertSecurityDescriptorToStringSecurityDescriptorW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
+    EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE, SDDL_REVISION_1,
+    SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_GROUP, TRUSTEE_IS_SID,
+    TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
-    ACL, AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
-    GetSecurityDescriptorOwner, PROTECTED_DACL_SECURITY_INFORMATION, SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
-    GetTokenInformation, LUID_AND_ATTRIBUTES, LookupAccountSidW, LookupPrivilegeValueW, NO_INHERITANCE,
-    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
-    TOKEN_USER, TokenUser,
+    ACL, AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl,
+    GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation,
+    LUID_AND_ATTRIBUTES, LookupAccountSidW, LookupPrivilegeValueW, NO_INHERITANCE,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SE_DACL_PROTECTED, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+    TOKEN_QUERY, TOKEN_USER, TokenUser, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -57,18 +62,31 @@ impl Who {
         // SID of the Administrators is freed by `Drop`
         unsafe {
             let mut token: HANDLE = null_mut();
-            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &mut token) == 0 {
+            if OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES,
+                &mut token,
+            ) == 0
+            {
                 return Err(last_error());
             }
             // the owner may be set to anyone (restore) and taken from anyone (take ownership) – administrators have both
             let mut missing = None;
             for name in ["SeTakeOwnershipPrivilege", "SeRestorePrivilege"] {
                 let mut luid: LUID = std::mem::zeroed();
-                let enabled = LookupPrivilegeValueW(null(), wide(name).as_ptr(), &mut luid) != 0 && {
-                    let tp = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_ENABLED }] };
-                    // success with ERROR_NOT_ALL_ASSIGNED: the token does not have it
-                    AdjustTokenPrivileges(token, 0, &tp, 0, null_mut(), null_mut()) != 0 && GetLastError() != ERROR_NOT_ALL_ASSIGNED
-                };
+                let enabled = LookupPrivilegeValueW(null(), wide(name).as_ptr(), &mut luid) != 0
+                    && {
+                        let tp = TOKEN_PRIVILEGES {
+                            PrivilegeCount: 1,
+                            Privileges: [LUID_AND_ATTRIBUTES {
+                                Luid: luid,
+                                Attributes: SE_PRIVILEGE_ENABLED,
+                            }],
+                        };
+                        // success with ERROR_NOT_ALL_ASSIGNED: the token does not have it
+                        AdjustTokenPrivileges(token, 0, &tp, 0, null_mut(), null_mut()) != 0
+                            && GetLastError() != ERROR_NOT_ALL_ASSIGNED
+                    };
                 if !enabled {
                     missing.get_or_insert(name);
                 }
@@ -84,7 +102,13 @@ impl Who {
             let mut size = 0u32;
             GetTokenInformation(token, TokenUser, null_mut(), 0, &mut size);
             let mut user = vec![0u64; (size.max(64) as usize).div_ceil(8)];
-            let ok = GetTokenInformation(token, TokenUser, user.as_mut_ptr().cast(), (user.len() * 8) as u32, &mut size) != 0;
+            let ok = GetTokenInformation(
+                token,
+                TokenUser,
+                user.as_mut_ptr().cast(),
+                (user.len() * 8) as u32,
+                &mut size,
+            ) != 0;
             CloseHandle(token);
             if !ok {
                 return Err(last_error());
@@ -110,12 +134,29 @@ impl Who {
         let (mut name, mut domain) = ([0u16; 256], [0u16; 256]);
         let (mut n, mut d, mut kind) = (name.len() as u32, domain.len() as u32, 0);
         // SAFETY: a valid SID; both buffers with their lengths in characters
-        let ok = unsafe { LookupAccountSidW(null(), self.user_sid(), name.as_mut_ptr(), &mut n, domain.as_mut_ptr(), &mut d, &mut kind) } != 0;
+        let ok = unsafe {
+            LookupAccountSidW(
+                null(),
+                self.user_sid(),
+                name.as_mut_ptr(),
+                &mut n,
+                domain.as_mut_ptr(),
+                &mut d,
+                &mut kind,
+            )
+        } != 0;
         if !ok {
             return None;
         }
-        let (name, domain) = (crate::locks::from_wide(&name), crate::locks::from_wide(&domain));
-        Some(if domain.is_empty() { name } else { format!("{domain}\\{name}") })
+        let (name, domain) = (
+            crate::locks::from_wide(&name),
+            crate::locks::from_wide(&domain),
+        );
+        Some(if domain.is_empty() {
+            name
+        } else {
+            format!("{domain}\\{name}")
+        })
     }
 
     /// One file or folder: the user its owner, the Administrators full control added to its permissions.
@@ -124,13 +165,30 @@ impl Who {
         // SAFETY: the path ends with a NUL; the SIDs are valid while `self` lives; the descriptor and the new DACL are
         // freed with LocalFree after their last use
         unsafe {
-            let r = SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, self.user_sid(), null_mut(), null(), null());
+            let r = SetNamedSecurityInfoW(
+                name.as_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                self.user_sid(),
+                null_mut(),
+                null(),
+                null(),
+            );
             if r != ERROR_SUCCESS {
                 return Err(os_error(r));
             }
             let mut dacl: *mut ACL = null_mut();
             let mut sd: PSECURITY_DESCRIPTOR = null_mut();
-            let r = GetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, null_mut(), null_mut(), &mut dacl, null_mut(), &mut sd);
+            let r = GetNamedSecurityInfoW(
+                name.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                &mut dacl,
+                null_mut(),
+                &mut sd,
+            );
             if r != ERROR_SUCCESS {
                 return Err(os_error(r));
             }
@@ -152,7 +210,15 @@ impl Who {
             if r != ERROR_SUCCESS {
                 return Err(os_error(r));
             }
-            let r = SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, null_mut(), null_mut(), new_dacl, null());
+            let r = SetNamedSecurityInfoW(
+                name.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                new_dacl,
+                null(),
+            );
             LocalFree(new_dacl.cast());
             if r != ERROR_SUCCESS {
                 return Err(os_error(r));
@@ -173,7 +239,12 @@ impl Who {
                 Err(e) => {
                     tally.failed += 1;
                     tally.first_error.get_or_insert_with(|| {
-                        format!("{}: {e}", item.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| item.display().to_string()))
+                        format!(
+                            "{}: {e}",
+                            item.file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| item.display().to_string())
+                        )
                     });
                 }
             }
@@ -197,13 +268,19 @@ impl Tally {
             return Some(first.clone());
         }
         // Czech in the genitive after "z" / "u": 1 položky, 2 položek, 5 položek
-        let (items, polozky) = (["{n} item", "{n} items"], ["{n} položky", "{n} položek", "{n} položek"]);
+        let (items, polozky) = (
+            ["{n} item", "{n} items"],
+            ["{n} položky", "{n} položek", "{n} položek"],
+        );
         Some(
-            tr("Taken for {done} of {all}, {failed} failed: {first}", "Převzato u {done} z {all}, nepodařilo se u {failed}: {first}")
-                .replace("{done}", &self.done.to_string())
-                .replace("{all}", &count(self.done + self.failed, items, polozky))
-                .replace("{failed}", &count(self.failed, items, polozky))
-                .replace("{first}", first),
+            tr(
+                "Taken for {done} of {all}, {failed} failed: {first}",
+                "Převzato u {done} z {all}, nepodařilo se u {failed}: {first}",
+            )
+            .replace("{done}", &self.done.to_string())
+            .replace("{all}", &count(self.done + self.failed, items, polozky))
+            .replace("{failed}", &count(self.failed, items, polozky))
+            .replace("{first}", first),
         )
     }
 }
@@ -250,7 +327,10 @@ pub fn run(targets: Vec<PathBuf>, elevated: bool) {
         if !relaunch_elevated(SWITCH, &targets) {
             toast(
                 tr("Ownership not taken", "Vlastnictví nepřevzato"),
-                tr("Taking ownership needs administrator rights.", "Převzetí vlastnictví potřebuje oprávnění správce."),
+                tr(
+                    "Taking ownership needs administrator rights.",
+                    "Převzetí vlastnictví potřebuje oprávnění správce.",
+                ),
             );
         }
         return;
@@ -268,11 +348,21 @@ pub fn run(targets: Vec<PathBuf>, elevated: bool) {
                 "{name}: vlastníkem je teď {who} a správci mají plný přístup.",
             )
             .replace("{who}", &who),
-            None => tr("You own {name} now and the administrators have full control.", "{name}: vlastníkem jsi teď ty a správci mají plný přístup.").into(),
+            None => tr(
+                "You own {name} now and the administrators have full control.",
+                "{name}: vlastníkem jsi teď ty a správci mají plný přístup.",
+            )
+            .into(),
         };
-        toast(tr("Ownership taken", "Vlastnictví převzato"), &text.replace("{name}", &name));
+        toast(
+            tr("Ownership taken", "Vlastnictví převzato"),
+            &text.replace("{name}", &name),
+        );
     } else {
-        toast(tr("Ownership not taken", "Vlastnictví nepřevzato"), &failed.join("\n"));
+        toast(
+            tr("Ownership not taken", "Vlastnictví nepřevzato"),
+            &failed.join("\n"),
+        );
     }
 }
 
@@ -288,7 +378,9 @@ fn take(path: &Path) -> Result<(), String> {
     }
     let who = Who::new()?;
     let mut tally = Tally::default();
-    let mut saved = String::from("# HeMiUnlocker: the owners and permissions before taking ownership (SDDL, tab, path)\n");
+    let mut saved = String::from(
+        "# HeMiUnlocker: the owners and permissions before taking ownership (SDDL, tab, path)\n",
+    );
     who.take_tree(path, &mut tally, &mut saved);
     let mut undo_error = None;
     if let Some(dir) = undo_dir() {
@@ -296,10 +388,22 @@ fn take(path: &Path) -> Result<(), String> {
         // only administrators may write there: "Undo" runs as administrator and must not take a list another program
         // of the user wrote
         let protected = restore_one(&dir, UNDO_DIR_SDDL);
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        let written = protected.and_then(|()| std::fs::write(dir.join(format!("ownership-{stamp}.txt")), saved).map_err(|e| e.to_string()));
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let written = protected.and_then(|()| {
+            std::fs::write(dir.join(format!("ownership-{stamp}.txt")), saved)
+                .map_err(|e| e.to_string())
+        });
         if let Err(e) = written {
-            undo_error = Some(format!("{}: {e}", tr("The list to undo it could not be saved", "Seznam pro vrácení nešel uložit")));
+            undo_error = Some(format!(
+                "{}: {e}",
+                tr(
+                    "The list to undo it could not be saved",
+                    "Seznam pro vrácení nešel uložit"
+                )
+            ));
         }
     }
     match (tally.message(), undo_error) {
@@ -324,7 +428,12 @@ pub fn start(targets: &[PathBuf]) -> bool {
 
 /// %ProgramData%\HeMi\HeMiUnlocker\ownership-undo: one file per take ownership.
 fn undo_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("ProgramData")?).join("HeMi").join("HeMiUnlocker").join("ownership-undo"))
+    Some(
+        PathBuf::from(std::env::var_os("ProgramData")?)
+            .join("HeMi")
+            .join("HeMiUnlocker")
+            .join("ownership-undo"),
+    )
 }
 
 /// The undo folder: owned by the Administrators, full control for them and SYSTEM, read only for the users (the window
@@ -342,7 +451,12 @@ pub fn last_undo() -> Option<PathBuf> {
 
 /// The places whose owner Windows itself needs: refused, with the reason.
 fn forbidden(path: &Path) -> Option<String> {
-    let norm = |p: &Path| p.display().to_string().trim_end_matches('\\').to_lowercase();
+    let norm = |p: &Path| {
+        p.display()
+            .to_string()
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
     let me = norm(path);
     let env = |n: &str| std::env::var_os(n).map(|v| norm(Path::new(&v)));
     let refuse = || {
@@ -358,14 +472,27 @@ fn forbidden(path: &Path) -> Option<String> {
         return refuse();
     }
     // the Windows folder and the apps of the Store: nothing inside either
-    for whole in [env("SystemRoot"), env("ProgramFiles").map(|p| format!("{p}\\windowsapps"))].into_iter().flatten() {
+    for whole in [
+        env("SystemRoot"),
+        env("ProgramFiles").map(|p| format!("{p}\\windowsapps")),
+    ]
+    .into_iter()
+    .flatten()
+    {
         if me == whole || me.starts_with(&format!("{whole}\\")) {
             return refuse();
         }
     }
     // these folders themselves (what is inside them is allowed)
     let drive = env("SystemDrive").unwrap_or_else(|| "c:".into());
-    let tops = [env("ProgramFiles"), env("ProgramFiles(x86)"), env("ProgramW6432"), env("ProgramData"), env("USERPROFILE"), Some(format!("{drive}\\users"))];
+    let tops = [
+        env("ProgramFiles"),
+        env("ProgramFiles(x86)"),
+        env("ProgramW6432"),
+        env("ProgramData"),
+        env("USERPROFILE"),
+        Some(format!("{drive}\\users")),
+    ];
     if tops.into_iter().flatten().any(|t| t == me) {
         return refuse();
     }
@@ -374,7 +501,9 @@ fn forbidden(path: &Path) -> Option<String> {
 
 /// Asks before anything changes (Yes / No, No by default).
 fn confirm(targets: &[PathBuf]) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+    };
     let folder = targets.iter().any(|t| t.is_dir());
     let text = if folder {
         tr(
@@ -390,7 +519,14 @@ fn confirm(targets: &[PathBuf]) -> bool {
     .replace("{name}", &name_of(targets));
     let (text, title) = (wide(&text), wide("HeMiUnlocker"));
     // SAFETY: both strings end with a NUL and live through the call
-    unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND) == IDYES }
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND,
+        ) == IDYES
+    }
 }
 
 /// The owner and the permissions of one item as SDDL.
@@ -401,12 +537,28 @@ fn sddl_of(path: &Path) -> Option<String> {
     // a NUL and `len` is its length in characters
     unsafe {
         let mut sd: PSECURITY_DESCRIPTOR = null_mut();
-        if GetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, info, null_mut(), null_mut(), null_mut(), null_mut(), &mut sd) != ERROR_SUCCESS {
+        if GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            info,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut sd,
+        ) != ERROR_SUCCESS
+        {
             return None;
         }
         let mut text: *mut u16 = null_mut();
         let mut len = 0u32;
-        let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, info, &mut text, &mut len) != 0;
+        let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            info,
+            &mut text,
+            &mut len,
+        ) != 0;
         LocalFree(sd);
         if !ok || text.is_null() {
             return None;
@@ -429,7 +581,13 @@ fn restore_one(path: &Path, sddl: &str) -> Result<(), String> {
     // before that
     unsafe {
         let mut sd: PSECURITY_DESCRIPTOR = null_mut();
-        if ConvertStringSecurityDescriptorToSecurityDescriptorW(text.as_ptr(), SDDL_REVISION_1, &mut sd, null_mut()) == 0 {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            text.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            null_mut(),
+        ) == 0
+        {
             return Err(last_error());
         }
         let (mut owner, mut defaulted): (PSID, i32) = (null_mut(), 0);
@@ -438,10 +596,26 @@ fn restore_one(path: &Path, sddl: &str) -> Result<(), String> {
         GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted);
         let (mut control, mut revision) = (0u16, 0u32);
         GetSecurityDescriptorControl(sd, &mut control, &mut revision);
-        let protection = if control & SE_DACL_PROTECTED != 0 { PROTECTED_DACL_SECURITY_INFORMATION } else { UNPROTECTED_DACL_SECURITY_INFORMATION };
-        let r = SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | protection, owner, null_mut(), dacl, null());
+        let protection = if control & SE_DACL_PROTECTED != 0 {
+            PROTECTED_DACL_SECURITY_INFORMATION
+        } else {
+            UNPROTECTED_DACL_SECURITY_INFORMATION
+        };
+        let r = SetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | protection,
+            owner,
+            null_mut(),
+            dacl,
+            null(),
+        );
         LocalFree(sd);
-        if r == ERROR_SUCCESS { Ok(()) } else { Err(os_error(r)) }
+        if r == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(os_error(r))
+        }
     }
 }
 
@@ -460,7 +634,9 @@ pub fn restore(file: &Path) {
     if !inside {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(file) else { return };
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return;
+    };
     crate::log::write(&format!("Undo ownership: {}", file.display()));
     // the privileges to set any owner again
     let _who = match Who::new() {
@@ -473,10 +649,15 @@ pub fn restore(file: &Path) {
     let mut failed = Vec::new();
     let mut done = 0;
     for line in text.lines().filter(|l| !l.starts_with('#')) {
-        let Some((sddl, path)) = line.split_once('\t') else { continue };
+        let Some((sddl, path)) = line.split_once('\t') else {
+            continue;
+        };
         // the list has no links; one made there since would carry the old permissions to its target
         if is_link(Path::new(path)) {
-            failed.push(format!("{path}: {}", tr("now a link, left alone", "teď odkaz, ponecháno")));
+            failed.push(format!(
+                "{path}: {}",
+                tr("now a link, left alone", "teď odkaz, ponecháno")
+            ));
             continue;
         }
         match restore_one(Path::new(path), sddl) {
@@ -488,11 +669,27 @@ pub fn restore(file: &Path) {
         let _ = std::fs::remove_file(file);
         toast(
             tr("Ownership put back", "Vlastnictví vráceno"),
-            &tr("Owners and permissions are as they were ({n}).", "Vlastníci a oprávnění jsou jako předtím ({n}).")
-                .replace("{n}", &count(done, ["{n} item", "{n} items"], ["{n} položka", "{n} položky", "{n} položek"])),
+            &tr(
+                "Owners and permissions are as they were ({n}).",
+                "Vlastníci a oprávnění jsou jako předtím ({n}).",
+            )
+            .replace(
+                "{n}",
+                &count(
+                    done,
+                    ["{n} item", "{n} items"],
+                    ["{n} položka", "{n} položky", "{n} položek"],
+                ),
+            ),
         );
     } else {
-        toast(tr("Ownership not fully put back", "Vlastnictví nevráceno úplně"), &failed.into_iter().take(3).collect::<Vec<_>>().join("\n"));
+        toast(
+            tr(
+                "Ownership not fully put back",
+                "Vlastnictví nevráceno úplně",
+            ),
+            &failed.into_iter().take(3).collect::<Vec<_>>().join("\n"),
+        );
     }
 }
 
@@ -503,10 +700,22 @@ mod tests {
     #[test]
     fn refuses_the_places_of_windows() {
         let windir = std::env::var("SystemRoot").unwrap();
-        for p in [r"C:\".to_string(), windir.clone(), format!(r"{windir}\System32\drivers"), std::env::var("ProgramFiles").unwrap(), format!(r"{}\WindowsApps\x", std::env::var("ProgramFiles").unwrap()), std::env::var("USERPROFILE").unwrap(), r"C:\Users".into()] {
+        for p in [
+            r"C:\".to_string(),
+            windir.clone(),
+            format!(r"{windir}\System32\drivers"),
+            std::env::var("ProgramFiles").unwrap(),
+            format!(r"{}\WindowsApps\x", std::env::var("ProgramFiles").unwrap()),
+            std::env::var("USERPROFILE").unwrap(),
+            r"C:\Users".into(),
+        ] {
             assert!(forbidden(Path::new(&p)).is_some(), "{p}");
         }
-        for p in [format!(r"{}\SomeApp", std::env::var("ProgramFiles").unwrap()), format!(r"{}\Downloads", std::env::var("USERPROFILE").unwrap()), r"D:\Data".into()] {
+        for p in [
+            format!(r"{}\SomeApp", std::env::var("ProgramFiles").unwrap()),
+            format!(r"{}\Downloads", std::env::var("USERPROFILE").unwrap()),
+            r"D:\Data".into(),
+        ] {
             assert!(forbidden(Path::new(&p)).is_none(), "{p}");
         }
     }
@@ -524,12 +733,14 @@ mod tests {
         std::fs::write(outside.join("secret.txt"), "s").unwrap();
         let link = tree.join("link");
         let made = std::os::windows::fs::symlink_dir(&outside, &link).is_ok()
-            || std::process::Command::new(std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into()))
-                .args(["/c", "mklink", "/J"])
-                .arg(&link)
-                .arg(&outside)
-                .output()
-                .is_ok_and(|o| o.status.success());
+            || std::process::Command::new(
+                std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into()),
+            )
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .output()
+            .is_ok_and(|o| o.status.success());
         if made {
             assert!(is_link(&link));
             let mut seen = Vec::new();

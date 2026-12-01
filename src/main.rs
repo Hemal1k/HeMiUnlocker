@@ -4,9 +4,9 @@
 mod app;
 mod i18n;
 mod launcher;
+mod locks;
 mod log;
 mod look;
-mod locks;
 mod ownership;
 mod procs;
 mod shell_menu;
@@ -47,7 +47,10 @@ fn main() -> eframe::Result {
     }
     // "Undo" of a take ownership: started as administrator by the window
     if first == Some(ownership::RESTORE_SWITCH) {
-        if let Some(file) = args[1..].iter().find(|a| !a.as_encoded_bytes().starts_with(b"--")) {
+        if let Some(file) = args[1..]
+            .iter()
+            .find(|a| !a.as_encoded_bytes().starts_with(b"--"))
+        {
             ownership::restore(std::path::Path::new(file));
         }
         return Ok(());

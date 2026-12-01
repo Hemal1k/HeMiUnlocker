@@ -61,7 +61,10 @@ pub const MAX_FILES: usize = 20_000;
 
 pub fn scan(targets: &[PathBuf]) -> Scan {
     let (files, truncated) = collect_files(targets);
-    let mut scan = Scan { truncated, ..Default::default() };
+    let mut scan = Scan {
+        truncated,
+        ..Default::default()
+    };
     if files.is_empty() {
         return scan;
     }
@@ -87,7 +90,9 @@ fn collect_files(targets: &[PathBuf]) -> (Vec<PathBuf>, bool) {
         }
     }
     while let Some(dir) = dirs.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for e in entries.flatten() {
             let Ok(ft) = e.file_type() else { continue };
             if ft.is_symlink() {
@@ -120,7 +125,14 @@ fn query(files: &[PathBuf]) -> Result<Vec<Locker>, String> {
         let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
         let r = RmStartSession(&mut session, 0, key.as_mut_ptr());
         if r != ERROR_SUCCESS {
-            return Err(format!("{}: {}", tr("The Windows Restart Manager did not start", "Správce restartování Windows se nespustil"), crate::i18n::os_error(r)));
+            return Err(format!(
+                "{}: {}",
+                tr(
+                    "The Windows Restart Manager did not start",
+                    "Správce restartování Windows se nespustil"
+                ),
+                crate::i18n::os_error(r)
+            ));
         }
         let infos = list(session, files);
         RmEndSession(session);
@@ -158,9 +170,26 @@ unsafe fn list(session: u32, files: &[PathBuf]) -> Result<Vec<RM_PROCESS_INFO>, 
     for chunk in wides.chunks(1000) {
         let ptrs: Vec<*const u16> = chunk.iter().map(|w| w.as_ptr()).collect();
         // SAFETY: `ptrs` points to NUL-terminated paths that live in `wides` through the call; its length is given
-        let r = unsafe { RmRegisterResources(session, ptrs.len() as u32, ptrs.as_ptr(), 0, null(), 0, null()) };
+        let r = unsafe {
+            RmRegisterResources(
+                session,
+                ptrs.len() as u32,
+                ptrs.as_ptr(),
+                0,
+                null(),
+                0,
+                null(),
+            )
+        };
         if r != ERROR_SUCCESS {
-            return Err(format!("{}: {}", tr("Windows could not check the file", "Soubor se nepodařilo předat Windows ke kontrole"), crate::i18n::os_error(r)));
+            return Err(format!(
+                "{}: {}",
+                tr(
+                    "Windows could not check the file",
+                    "Soubor se nepodařilo předat Windows ke kontrole"
+                ),
+                crate::i18n::os_error(r)
+            ));
         }
     }
     let mut infos: Vec<RM_PROCESS_INFO> = Vec::new();
@@ -169,7 +198,11 @@ unsafe fn list(session: u32, files: &[PathBuf]) -> Result<Vec<RM_PROCESS_INFO>, 
         let mut needed = 0u32;
         let mut count = infos.len() as u32;
         let mut reasons = 0u32;
-        let buf = if infos.is_empty() { null_mut() } else { infos.as_mut_ptr() };
+        let buf = if infos.is_empty() {
+            null_mut()
+        } else {
+            infos.as_mut_ptr()
+        };
         // SAFETY: `count` is the length of `infos` (null and 0 the first time, to learn the size)
         let r = unsafe { RmGetList(session, &mut needed, &mut count, buf, &mut reasons) };
         if r == ERROR_SUCCESS {
@@ -177,12 +210,23 @@ unsafe fn list(session: u32, files: &[PathBuf]) -> Result<Vec<RM_PROCESS_INFO>, 
             return Ok(infos);
         }
         if r != ERROR_MORE_DATA {
-            return Err(format!("{}: {}", tr("The list of programs could not be read", "Seznam programů se nepodařilo získat"), crate::i18n::os_error(r)));
+            return Err(format!(
+                "{}: {}",
+                tr(
+                    "The list of programs could not be read",
+                    "Seznam programů se nepodařilo získat"
+                ),
+                crate::i18n::os_error(r)
+            ));
         }
         // SAFETY: RM_PROCESS_INFO is plain data, all zero is valid
         infos = vec![unsafe { std::mem::zeroed() }; needed as usize + 4];
     }
-    Err(tr("The list of programs kept changing – try Refresh.", "Seznam programů se stále měnil – zkus Obnovit.").into())
+    Err(tr(
+        "The list of programs kept changing – try Refresh.",
+        "Seznam programů se stále měnil – zkus Obnovit.",
+    )
+    .into())
 }
 
 /// The file cannot be opened only for us: someone has it open.
@@ -190,7 +234,15 @@ pub fn is_in_use(p: &Path) -> bool {
     let w = wide(p);
     // SAFETY: the path ends with a NUL; the handle is closed when it opened
     unsafe {
-        let h = CreateFileW(w.as_ptr(), GENERIC_READ, 0, null(), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, null_mut());
+        let h = CreateFileW(
+            w.as_ptr(),
+            GENERIC_READ,
+            0,
+            null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            null_mut(),
+        );
         if h == INVALID_HANDLE_VALUE {
             let e = GetLastError();
             return e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION;

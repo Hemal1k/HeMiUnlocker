@@ -23,7 +23,7 @@ AppPublisher=Richard Hemala
 AppPublisherURL=https://github.com/Hemal1k/HeMiUnlocker
 AppSupportURL=https://github.com/Hemal1k/HeMiUnlocker/issues
 AppUpdatesURL=https://github.com/Hemal1k/HeMiUnlocker/releases
-DefaultDirName={autopf}\HeMi\HeMiUnlocker
+DefaultDirName={code:DefaultDir}
 UsePreviousAppDir=no
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -121,6 +121,15 @@ Type: dirifempty; Name: "{localappdata}\HeMi"
 // new folder ("--repair" points the File Explorer items to it) and the old folder is deleted.
 var
   OldFolder: String;
+
+// For this user: next to the settings in %AppData%\HeMi\HeMiUnlocker (2026-12); for all users: Program Files\HeMi\HeMiUnlocker.
+function DefaultDir(Param: String): String;
+begin
+  if IsAdminInstallMode then
+    Result := ExpandConstant('{commonpf}\HeMi\HeMiUnlocker')
+  else
+    Result := ExpandConstant('{userappdata}\HeMi\HeMiUnlocker');
+end;
 
 function FindOldFolder: String;
 begin

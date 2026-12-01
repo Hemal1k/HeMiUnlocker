@@ -15,7 +15,11 @@ pub struct Look {
 
 /// %AppData%\HeMi\HeMiUnlocker: the settings and the log (of the account the process runs as).
 pub fn dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("HeMi").join("HeMiUnlocker"))
+    Some(
+        PathBuf::from(std::env::var_os("APPDATA")?)
+            .join("HeMi")
+            .join("HeMiUnlocker"),
+    )
 }
 
 fn file() -> Option<PathBuf> {
@@ -24,7 +28,10 @@ fn file() -> Option<PathBuf> {
 
 impl Look {
     pub fn load() -> Look {
-        file().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| Look::parse(&t)).unwrap_or_default()
+        file()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .map(|t| Look::parse(&t))
+            .unwrap_or_default()
     }
 
     fn parse(text: &str) -> Look {
@@ -47,7 +54,15 @@ impl Look {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = f.with_extension("ini.tmp");
-        std::fs::write(&tmp, format!("Theme={}\nLanguage={}\nLogging={}\n", self.theme, self.language, u8::from(self.logging)))?;
+        std::fs::write(
+            &tmp,
+            format!(
+                "Theme={}\nLanguage={}\nLogging={}\n",
+                self.theme,
+                self.language,
+                u8::from(self.logging)
+            ),
+        )?;
         std::fs::rename(&tmp, &f)
     }
 }

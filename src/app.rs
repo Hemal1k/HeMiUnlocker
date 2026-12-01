@@ -6,12 +6,12 @@ use crate::locks::{self, AppKind, Locker, Scan};
 use crate::procs::{self, Elevation};
 use crate::theme::{self, Palette, glyph};
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, Id, LayerId, Layout, Margin, Order, Rect, RichText, Sense, Stroke,
-    StrokeKind, TextureHandle, TextureId, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, Id, LayerId, Layout, Margin, Order, Rect, RichText,
+    Sense, Stroke, StrokeKind, TextureHandle, TextureId, pos2, vec2,
 };
 use raw_window_handle::{
-    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WindowHandle,
-    WindowsDisplayHandle,
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
+    RawWindowHandle, WindowHandle, WindowsDisplayHandle,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -45,14 +45,18 @@ impl Row {
     }
 
     fn exe_name(&self) -> Option<&str> {
-        self.exe.as_deref().map(|e| e.rsplit('\\').next().unwrap_or(e))
+        self.exe
+            .as_deref()
+            .map(|e| e.rsplit('\\').next().unwrap_or(e))
     }
 
     fn title(&self) -> String {
         if !self.l.name.trim().is_empty() {
             self.l.name.clone()
         } else {
-            self.exe_name().unwrap_or(tr("Unknown process", "Neznámý proces")).to_string()
+            self.exe_name()
+                .unwrap_or(tr("Unknown process", "Neznámý proces"))
+                .to_string()
         }
     }
 }
@@ -68,7 +72,11 @@ enum Outcome {
 
 enum Event {
     Scanned(u64, Scan, Vec<Row>),
-    Done { pid: u32, name: String, outcome: Outcome },
+    Done {
+        pid: u32,
+        name: String,
+        outcome: Outcome,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -112,6 +120,7 @@ enum Action {
     RelaunchAsAdmin,
     DismissToast,
     ToggleMenu,
+    ToggleClassic,
     ToggleRunas,
     OpenLog,
     OpenSettingsFolder,
@@ -145,6 +154,8 @@ pub struct HeMiUnlockerApp {
     look: crate::look::Look,
     focused: bool,
     menu_on: bool,
+    /// Windows 11 with the full right-click menu of Windows 10 (for this user).
+    classic_on: bool,
     /// Windows 11: the switch of "Take ownership" in the new context menu is shown.
     win11: bool,
     runas_on: bool,
@@ -187,6 +198,7 @@ impl HeMiUnlockerApp {
             look,
             focused: true,
             menu_on: crate::shell_menu::is_on(),
+            classic_on: crate::shell_menu::classic_is_on(),
             win11: crate::shell_menu::is_windows_11(),
             runas_on: crate::shell_menu::runas_is_on(),
             about: false,
@@ -212,7 +224,12 @@ impl HeMiUnlockerApp {
         }
         self.scan_id += 1;
         self.scanning = true;
-        let (id, targets, tx, ctx) = (self.scan_id, self.targets.clone(), self.tx.clone(), ctx.clone());
+        let (id, targets, tx, ctx) = (
+            self.scan_id,
+            self.targets.clone(),
+            self.tx.clone(),
+            ctx.clone(),
+        );
         std::thread::spawn(move || {
             let scan = locks::scan(&targets);
             let rows = scan.lockers.iter().map(Row::of).collect();
@@ -221,7 +238,13 @@ impl HeMiUnlockerApp {
         });
     }
 
-    fn work(&mut self, ctx: &egui::Context, row: &Row, busy: Busy, job: impl FnOnce(u32, u64) -> Outcome + Send + 'static) {
+    fn work(
+        &mut self,
+        ctx: &egui::Context,
+        row: &Row,
+        busy: Busy,
+        job: impl FnOnce(u32, u64) -> Outcome + Send + 'static,
+    ) {
         let (pid, start, name) = (row.l.pid, row.l.start_time, row.title());
         self.busy.insert(pid, busy);
         self.notes.remove(&pid);
@@ -246,27 +269,44 @@ impl HeMiUnlockerApp {
     }
 
     fn kill(&mut self, ctx: &egui::Context, row: &Row) {
-        self.work(ctx, row, Busy::Killing, |pid, start| match procs::terminate(pid, start) {
-            Ok(()) => Outcome::Killed,
-            Err(e) => Outcome::Failed(e),
-        });
+        self.work(
+            ctx,
+            row,
+            Busy::Killing,
+            |pid, start| match procs::terminate(pid, start) {
+                Ok(()) => Outcome::Killed,
+                Err(e) => Outcome::Failed(e),
+            },
+        );
     }
 
     fn restart_explorer(&mut self, ctx: &egui::Context, row: &Row) {
-        self.work(ctx, row, Busy::Killing, |pid, start| match procs::restart_explorer(pid, start) {
-            Ok(()) => Outcome::ExplorerRestarted,
-            Err(e) => Outcome::Failed(e),
-        });
+        self.work(
+            ctx,
+            row,
+            Busy::Killing,
+            |pid, start| match procs::restart_explorer(pid, start) {
+                Ok(()) => Outcome::ExplorerRestarted,
+                Err(e) => Outcome::Failed(e),
+            },
+        );
     }
 
     /// "Take ownership" of folders right in the new context menu of Windows 11 on or off (for this user, at once).
     fn set_runas(&mut self, on: bool) {
         match crate::shell_menu::set_runas(on) {
             Ok(()) => {
-                crate::log::write(if on { "Take ownership in the new menu turned on" } else { "Take ownership in the new menu turned off" });
+                crate::log::write(if on {
+                    "Take ownership in the new menu turned on"
+                } else {
+                    "Take ownership in the new menu turned off"
+                });
                 if on {
                     self.toast(
-                        tr("“Take ownership” is now right in the menu of folders.", "„Převzít vlastnictví“ je teď přímo v nabídce složek."),
+                        tr(
+                            "“Take ownership” is now right in the menu of folders.",
+                            "„Převzít vlastnictví“ je teď přímo v nabídce složek.",
+                        ),
                         Tone::Success,
                     );
                 }
@@ -281,7 +321,11 @@ impl HeMiUnlockerApp {
     }
 
     fn toast(&mut self, text: impl Into<String>, tone: Tone) {
-        self.toast = Some(Toast { text: text.into(), tone, until: Instant::now() + Duration::from_secs(6) });
+        self.toast = Some(Toast {
+            text: text.into(),
+            tone,
+            until: Instant::now() + Duration::from_secs(6),
+        });
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
@@ -290,7 +334,8 @@ impl HeMiUnlockerApp {
                 Event::Scanned(id, scan, rows) => {
                     if id == self.scan_id {
                         self.scanning = false;
-                        self.notes.retain(|pid, _| rows.iter().any(|r| r.l.pid == *pid));
+                        self.notes
+                            .retain(|pid, _| rows.iter().any(|r| r.l.pid == *pid));
                         self.result = Some((scan, rows));
                     }
                 }
@@ -307,15 +352,29 @@ impl HeMiUnlockerApp {
                     crate::log::write(&format!("Window: {name} (PID {pid}) {what}"));
                     match outcome {
                         Outcome::Closed => {
-                            self.toast(tr("{name} closed.", "Program {name} se zavřel.").replace("{name}", &name), Tone::Success);
+                            self.toast(
+                                tr("{name} closed.", "Program {name} se zavřel.")
+                                    .replace("{name}", &name),
+                                Tone::Success,
+                            );
                             self.rescan(ctx);
                         }
                         Outcome::Killed => {
-                            self.toast(tr("{name} was ended.", "Program {name} byl ukončen.").replace("{name}", &name), Tone::Success);
+                            self.toast(
+                                tr("{name} was ended.", "Program {name} byl ukončen.")
+                                    .replace("{name}", &name),
+                                Tone::Success,
+                            );
                             self.rescan(ctx);
                         }
                         Outcome::ExplorerRestarted => {
-                            self.toast(tr("File Explorer was restarted.", "Průzkumník souborů se restartoval."), Tone::Success);
+                            self.toast(
+                                tr(
+                                    "File Explorer was restarted.",
+                                    "Průzkumník souborů se restartoval.",
+                                ),
+                                Tone::Success,
+                            );
                             self.rescan(ctx);
                         }
                         Outcome::NoWindow => {
@@ -337,7 +396,11 @@ impl HeMiUnlockerApp {
                 }
             }
         }
-        if self.toast.as_ref().is_some_and(|t| Instant::now() > t.until) {
+        if self
+            .toast
+            .as_ref()
+            .is_some_and(|t| Instant::now() > t.until)
+        {
             self.toast = None;
         }
     }
@@ -365,7 +428,11 @@ impl HeMiUnlockerApp {
             .entry(key.clone())
             .or_insert_with(|| {
                 procs::exe_icon(exe, px).map(|(rgba, w, h)| {
-                    ctx.load_texture(key, egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba), egui::TextureOptions::LINEAR)
+                    ctx.load_texture(
+                        key,
+                        egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba),
+                        egui::TextureOptions::LINEAR,
+                    )
                 })
             })
             .as_ref()
@@ -375,9 +442,12 @@ impl HeMiUnlockerApp {
     fn pick(&self, folder: bool) -> Option<Vec<PathBuf>> {
         let d = rfd::FileDialog::new().set_parent(&Parent(self.hwnd));
         if folder {
-            d.set_title(tr("Choose a folder", "Vyber složku")).pick_folder().map(|f| vec![f])
+            d.set_title(tr("Choose a folder", "Vyber složku"))
+                .pick_folder()
+                .map(|f| vec![f])
         } else {
-            d.set_title(tr("Choose a file", "Vyber soubor")).pick_files()
+            d.set_title(tr("Choose a file", "Vyber soubor"))
+                .pick_files()
         }
     }
 
@@ -388,16 +458,34 @@ impl HeMiUnlockerApp {
         ui.horizontal(|ui| {
             ui.set_min_height(40.0);
             if self.about {
-                if Btn::new("").icon(glyph::BACK).subtle().show(ui, &p).clicked() {
+                if Btn::new("")
+                    .icon(glyph::BACK)
+                    .subtle()
+                    .show(ui, &p)
+                    .clicked()
+                {
                     acts.push(Action::About(false));
                 }
                 ui.add_space(4.0);
             }
-            let title = if self.about { tr("Settings", "Nastavení") } else { "HeMiUnlocker" };
-            ui.label(RichText::new(title).font(theme::display(28.0)).color(p.text));
+            let title = if self.about {
+                tr("Settings", "Nastavení")
+            } else {
+                "HeMiUnlocker"
+            };
+            ui.label(
+                RichText::new(title)
+                    .font(theme::display(28.0))
+                    .color(p.text),
+            );
             if !self.about {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if Btn::new("").icon(glyph::SETTINGS).subtle().show(ui, &p).clicked() {
+                    if Btn::new("")
+                        .icon(glyph::SETTINGS)
+                        .subtle()
+                        .show(ui, &p)
+                        .clicked()
+                    {
                         acts.push(Action::About(true));
                     }
                 });
@@ -413,8 +501,22 @@ impl HeMiUnlockerApp {
         // the same at the top of every HeMi app: theme and language
         section(ui, &p, tr("Appearance", "Vzhled"));
         for (title, current, items, which) in [
-            (tr("Theme", "Motiv"), self.look.theme, [tr("Automatic", "Automaticky"), tr("Light", "Světlý"), tr("Dark", "Tmavý")], 0),
-            (tr("Language", "Jazyk"), self.look.language, [tr("Automatic", "Automaticky"), "English", "Čeština"], 1),
+            (
+                tr("Theme", "Motiv"),
+                self.look.theme,
+                [
+                    tr("Automatic", "Automaticky"),
+                    tr("Light", "Světlý"),
+                    tr("Dark", "Tmavý"),
+                ],
+                0,
+            ),
+            (
+                tr("Language", "Jazyk"),
+                self.look.language,
+                [tr("Automatic", "Automaticky"), "English", "Čeština"],
+                1,
+            ),
         ] {
             card(ui, &p, |ui| {
                 row_layout(ui, 44.0, |ui| {
@@ -437,9 +539,21 @@ impl HeMiUnlockerApp {
         section(ui, &p, tr("File Explorer", "Průzkumník souborů"));
         card(ui, &p, |ui| {
             row_layout(ui, 44.0, |ui| {
-                ui.label(RichText::new(tr("Context menu", "Kontextová nabídka")).size(14.0).color(p.text));
+                ui.label(
+                    RichText::new(tr("Context menu", "Kontextová nabídka"))
+                        .size(14.0)
+                        .color(p.text),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(if self.menu_on { tr("On", "Zapnuto") } else { tr("Off", "Vypnuto") }).size(14.0).color(p.text));
+                    ui.label(
+                        RichText::new(if self.menu_on {
+                            tr("On", "Zapnuto")
+                        } else {
+                            tr("Off", "Vypnuto")
+                        })
+                        .size(14.0)
+                        .color(p.text),
+                    );
                     if toggle(ui, &p, self.menu_on).clicked() {
                         acts.push(Action::ToggleMenu);
                     }
@@ -457,9 +571,43 @@ impl HeMiUnlockerApp {
                         "„Převzít vlastnictví“ přímo v kontextové nabídce složek ve Windows 11, ne až pod „Zobrazit další možnosti“. Využívá místo vestavěného příkazu „runas“ – Microsoft tento způsob nedokumentuje, takže s aktualizací Windows může přestat fungovat. Jen pro tvůj účet.",
                     ));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(if self.runas_on { tr("On", "Zapnuto") } else { tr("Off", "Vypnuto") }).size(14.0).color(p.text));
+                        ui.label(
+                            RichText::new(if self.runas_on {
+                                tr("On", "Zapnuto")
+                            } else {
+                                tr("Off", "Vypnuto")
+                            })
+                            .size(14.0)
+                            .color(p.text),
+                        );
                         if toggle(ui, &p, self.runas_on).clicked() {
                             acts.push(Action::ToggleRunas);
+                        }
+                    });
+                });
+            });
+        }
+        // Windows 11: the whole submenu right away – the full menu of Windows 10
+        if self.win11 {
+            ui.add_space(4.0);
+            card(ui, &p, |ui| {
+                row_layout(ui, 44.0, |ui| {
+                    ui.label(RichText::new(tr("Full menu (as in Windows 10)", "Celá nabídka (jako ve Windows 10)")).size(14.0).color(p.text)).on_hover_text(tr(
+                        "All items at once, without “Show more options” – also those of other apps. For your account; applies after the next sign-in.",
+                        "Všechny položky hned, bez „Zobrazit další možnosti“ – i ty z jiných aplikací. Pro tvůj účet; projeví se po dalším přihlášení.",
+                    ));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(if self.classic_on {
+                                tr("On", "Zapnuto")
+                            } else {
+                                tr("Off", "Vypnuto")
+                            })
+                            .size(14.0)
+                            .color(p.text),
+                        );
+                        if toggle(ui, &p, self.classic_on).clicked() {
+                            acts.push(Action::ToggleClassic);
                         }
                     });
                 });
@@ -474,7 +622,15 @@ impl HeMiUnlockerApp {
                     "Zapisuje, co HeMiUnlocker dělá (odemykání, ukončené programy, převzetí vlastnictví, chyby), do jednoho protokolu za den ve složce Logs v nastavení (poslední týden). Nikdy obsah souborů.",
                 ));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(if self.look.logging { tr("On", "Zapnuto") } else { tr("Off", "Vypnuto") }).size(14.0).color(p.text));
+                    ui.label(
+                        RichText::new(if self.look.logging {
+                            tr("On", "Zapnuto")
+                        } else {
+                            tr("Off", "Vypnuto")
+                        })
+                        .size(14.0)
+                        .color(p.text),
+                    );
                     if toggle(ui, &p, self.look.logging).clicked() {
                         let mut l = self.look;
                         l.logging = !l.logging;
@@ -500,16 +656,43 @@ impl HeMiUnlockerApp {
         value(ui, tr("Version", "Verze"), env!("CARGO_PKG_VERSION"));
         // the links side by side in one card (they wrap when the window is narrow)
         let mut links: Vec<(&str, &str, Action)> = vec![
-            (tr("Project on GitHub", "Projekt na GitHubu"), PROJECT, Action::Open(format!("https://{PROJECT}"))),
-            (tr("What's new", "Co je nového"), RELEASES, Action::Open(format!("https://{RELEASES}"))),
-            (tr("Report a problem", "Nahlásit problém"), CONTACT, Action::Open(format!("https://{CONTACT}"))),
+            (
+                tr("GitHub", "GitHub"),
+                PROJECT,
+                Action::Open(format!("https://{PROJECT}")),
+            ),
+            (
+                tr("What's new", "Co je nového"),
+                RELEASES,
+                Action::Open(format!("https://{RELEASES}")),
+            ),
+            (
+                tr("Report a problem", "Nahlásit problém"),
+                CONTACT,
+                Action::Open(format!("https://{CONTACT}")),
+            ),
             (tr("Licenses", "Licence"), "", Action::OpenLicences),
-            (tr("Open log", "Otevřít protokol"), r"Logs\log-<day>.txt", Action::OpenLog),
-            (tr("Open settings folder", "Otevřít složku nastavení"), "", Action::OpenSettingsFolder),
+            (
+                tr("Open log", "Otevřít protokol"),
+                r"Logs\log-<day>.txt",
+                Action::OpenLog,
+            ),
+            (
+                tr("Open app folder", "Otevřít složku aplikace"),
+                "",
+                Action::OpenSettingsFolder,
+            ),
         ];
         // HeMi Launcher on this PC: the updates are its job
         if crate::launcher::exe().is_some() {
-            links.insert(2, ("HeMi Launcher", tr("Updates", "Aktualizace"), Action::Launcher));
+            links.insert(
+                2,
+                (
+                    "HeMi Launcher",
+                    tr("Updates", "Aktualizace"),
+                    Action::Launcher,
+                ),
+            );
         }
         ui.add_space(10.0);
         section(ui, &p, tr("Links", "Odkazy"));
@@ -524,15 +707,34 @@ impl HeMiUnlockerApp {
             card(ui, &p, |ui| {
                 // the table of the notices keeps its columns: scrolled sideways in a narrow window
                 // the settings page scrolls as a whole: the notices get a height of their own
-                egui::ScrollArea::both().id_salt("licences").max_height(320.0).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(include_str!("../assets/ThirdPartyNotices.txt")).monospace().size(11.0).color(p.text2)).extend());
-                });
+                egui::ScrollArea::both()
+                    .id_salt("licences")
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(include_str!("../assets/ThirdPartyNotices.txt"))
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(p.text2),
+                            )
+                            .extend(),
+                        );
+                    });
             });
         }
     }
     fn target_card(&self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         let p = self.p;
-        section(ui, &p, if self.targets.iter().any(|t| t.is_dir()) { tr("Folder", "Složka") } else { tr("File", "Soubor") });
+        section(
+            ui,
+            &p,
+            if self.targets.iter().any(|t| t.is_dir()) {
+                tr("Folder", "Složka")
+            } else {
+                tr("File", "Soubor")
+            },
+        );
         card(ui, &p, |ui| {
             row_layout(ui, 44.0, |ui| {
                 let (g, color) = match self.targets.as_slice() {
@@ -608,21 +810,44 @@ impl HeMiUnlockerApp {
 
     fn results(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         let p = self.p;
-        let rows: Vec<Row> = self.result.as_ref().map(|r| r.1.clone()).unwrap_or_default();
-        let closable: Vec<Row> = rows.iter().filter(|r| !r.protected && r.l.kind != AppKind::Explorer).cloned().collect();
+        let rows: Vec<Row> = self
+            .result
+            .as_ref()
+            .map(|r| r.1.clone())
+            .unwrap_or_default();
+        let closable: Vec<Row> = rows
+            .iter()
+            .filter(|r| !r.protected && r.l.kind != AppKind::Explorer)
+            .cloned()
+            .collect();
 
         ui.add_space(22.0);
         ui.horizontal(|ui| {
             ui.set_min_height(32.0);
-            ui.label(RichText::new(tr("Status:", "Stav:")).font(theme::semibold(14.0)).color(p.text));
+            ui.label(
+                RichText::new(tr("Status:", "Stav:"))
+                    .font(theme::semibold(14.0))
+                    .color(p.text),
+            );
             if self.scanning && self.result.is_some() {
                 ui.add(egui::Spinner::new().size(14.0).color(p.accent_text));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if closable.len() > 1 && Btn::new(tr("Close all", "Zavřít vše")).icon(glyph::CLOSE).show(ui, &p).clicked() {
+                if closable.len() > 1
+                    && Btn::new(tr("Close all", "Zavřít vše"))
+                        .icon(glyph::CLOSE)
+                        .show(ui, &p)
+                        .clicked()
+                {
                     acts.push(Action::AskCloseAll(closable.clone()));
                 }
-                if Btn::new(tr("Refresh", "Obnovit")).icon(glyph::REFRESH).subtle().enabled(!self.scanning).show(ui, &p).clicked() {
+                if Btn::new(tr("Refresh", "Obnovit"))
+                    .icon(glyph::REFRESH)
+                    .subtle()
+                    .enabled(!self.scanning)
+                    .show(ui, &p)
+                    .clicked()
+                {
                     acts.push(Action::Rescan);
                 }
             });
@@ -635,12 +860,16 @@ impl HeMiUnlockerApp {
                     ui.add_space(6.0);
                     ui.add(egui::Spinner::new().size(20.0).color(p.accent_text));
                     ui.add_space(10.0);
-                    ui.label(RichText::new(tr("Looking for programs…", "Hledám programy…")).color(p.text2));
+                    ui.label(
+                        RichText::new(tr("Looking for programs…", "Hledám programy…"))
+                            .color(p.text2),
+                    );
                 });
             });
             return;
         };
-        let (truncated, locked_unknown, error) = (scan.truncated, scan.locked_unknown, scan.error.clone());
+        let (truncated, locked_unknown, error) =
+            (scan.truncated, scan.locked_unknown, scan.error.clone());
 
         if let Some(e) = error {
             info_bar(ui, &p, Tone::Critical, &e, None);
@@ -663,27 +892,38 @@ impl HeMiUnlockerApp {
                                 "Může ho držet program spuštěný jako správce. Zkus HeMiUnlocker spustit jako správce.",
                             )
                         };
-                        let head = tr("The file is open, but it is not clear what holds it", "Soubor je otevřený, ale nepodařilo se zjistit čím");
+                        let head = tr(
+                            "The file is open, but it is not clear what holds it",
+                            "Soubor je otevřený, ale nepodařilo se zjistit čím",
+                        );
                         two_lines(ui, &p, head, hint);
                     } else {
                         glyph_box(ui, glyph::COMPLETED, 22.0, p.success);
                         ui.add_space(6.0);
                         let text = if self.targets.iter().any(|t| t.is_dir()) {
-                            tr("No process has the folder open", "Složku nemá otevřenou žádný proces")
+                            tr(
+                                "No process has the folder open",
+                                "Složku nemá otevřenou žádný proces",
+                            )
                         } else {
-                            tr("No process has the file open", "Soubor nemá otevřený žádný proces")
+                            tr(
+                                "No process has the file open",
+                                "Soubor nemá otevřený žádný proces",
+                            )
                         };
                         ui.label(RichText::new(text).size(14.0).color(p.text));
                     }
                 });
             });
         } else {
-            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                for row in &rows {
-                    self.row(ui, row, acts);
-                }
-            });
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    for row in &rows {
+                        self.row(ui, row, acts);
+                    }
+                });
         }
         if truncated {
             ui.add_space(6.0);
@@ -695,8 +935,8 @@ impl HeMiUnlockerApp {
                     )
                     .replace("{n}", &locks::MAX_FILES.to_string()),
                 )
-                    .size(12.0)
-                    .color(p.text2),
+                .size(12.0)
+                .color(p.text2),
             );
         }
     }
@@ -711,7 +951,12 @@ impl HeMiUnlockerApp {
                 let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
                 match icon {
                     Some(t) => {
-                        ui.painter().image(t, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                        ui.painter().image(
+                            t,
+                            r,
+                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
                     }
                     None => {
                         let g = match row.l.kind {
@@ -721,21 +966,50 @@ impl HeMiUnlockerApp {
                             AppKind::Critical => glyph::SHIELD,
                             _ => glyph::APP,
                         };
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, g, theme::icon(24.0), p.text2);
+                        ui.painter().text(
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            g,
+                            theme::icon(24.0),
+                            p.text2,
+                        );
                     }
                 }
                 ui.add_space(8.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some(b) = busy {
-                        let text = if b == Busy::Closing { tr("Closing…", "Zavírám…") } else { tr("Ending…", "Ukončuji…") };
+                        let text = if b == Busy::Closing {
+                            tr("Closing…", "Zavírám…")
+                        } else {
+                            tr("Ending…", "Ukončuji…")
+                        };
                         ui.label(RichText::new(text).color(p.text2));
                         ui.add(egui::Spinner::new().size(16.0).color(p.accent_text));
                     } else if row.protected {
-                        ui.label(RichText::new(tr("Protected system process", "Chráněný systémový proces")).size(12.0).color(p.text3));
-                        ui.label(RichText::new(glyph::SHIELD.to_string()).font(theme::icon(14.0)).color(p.text3));
+                        ui.label(
+                            RichText::new(tr(
+                                "Protected system process",
+                                "Chráněný systémový proces",
+                            ))
+                            .size(12.0)
+                            .color(p.text3),
+                        );
+                        ui.label(
+                            RichText::new(glyph::SHIELD.to_string())
+                                .font(theme::icon(14.0))
+                                .color(p.text3),
+                        );
                     } else if row.l.kind == AppKind::Explorer {
-                        let tip = tr("Ends File Explorer and starts it again right away.", "Ukončí Průzkumníka souborů a hned ho spustí znovu.");
-                        if Btn::new(tr("Restart", "Restartovat")).icon(glyph::RESTART).tip(tip).show(ui, &p).clicked() {
+                        let tip = tr(
+                            "Ends File Explorer and starts it again right away.",
+                            "Ukončí Průzkumníka souborů a hned ho spustí znovu.",
+                        );
+                        if Btn::new(tr("Restart", "Restartovat"))
+                            .icon(glyph::RESTART)
+                            .tip(tip)
+                            .show(ui, &p)
+                            .clicked()
+                        {
                             acts.push(Action::AskExplorer(row.clone()));
                         }
                     } else {
@@ -754,7 +1028,10 @@ impl HeMiUnlockerApp {
                         if Btn::new(tr("Force quit", "Vynutit ukončení"))
                             .icon(glyph::LIGHTNING)
                             .tint(p.critical)
-                            .tip(tr("Ends the program at once. Unsaved work is lost.", "Ukončí program okamžitě. Neuložená práce se ztratí."))
+                            .tip(tr(
+                                "Ends the program at once. Unsaved work is lost.",
+                                "Ukončí program okamžitě. Neuložená práce se ztratí.",
+                            ))
                             .show(ui, &p)
                             .clicked()
                         {
@@ -762,8 +1039,17 @@ impl HeMiUnlockerApp {
                         }
                     }
                     if let Some(exe) = &row.exe {
-                        let tip = tr("Show the program in File Explorer", "Zobrazit program v Průzkumníkovi souborů");
-                        if Btn::new("").icon(glyph::OPEN_FOLDER).subtle().tip(tip).show(ui, &p).clicked() {
+                        let tip = tr(
+                            "Show the program in File Explorer",
+                            "Zobrazit program v Průzkumníkovi souborů",
+                        );
+                        if Btn::new("")
+                            .icon(glyph::OPEN_FOLDER)
+                            .subtle()
+                            .tip(tip)
+                            .show(ui, &p)
+                            .clicked()
+                        {
                             acts.push(Action::ShowInExplorer(exe.clone()));
                         }
                     }
@@ -771,21 +1057,41 @@ impl HeMiUnlockerApp {
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.add(egui::Label::new(RichText::new(row.title()).size(14.0).color(p.text)).truncate());
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(row.title()).size(14.0).color(p.text),
+                                )
+                                .truncate(),
+                            );
                             let mut detail = vec![row.l.kind.label().to_string()];
                             if let Some(n) = row.exe_name() {
                                 detail.push(n.to_string());
                             }
                             detail.push(format!("PID {}", row.l.pid));
                             if !row.l.service.is_empty() {
-                                detail.push(format!("{} {}", tr("service", "služba"), row.l.service));
+                                detail.push(format!(
+                                    "{} {}",
+                                    tr("service", "služba"),
+                                    row.l.service
+                                ));
                             }
                             match row.elevation {
-                                Elevation::Elevated => detail.push(tr("as administrator", "jako správce").into()),
-                                Elevation::Unknown if !self.admin => detail.push(tr("higher rights", "vyšší práva").into()),
+                                Elevation::Elevated => {
+                                    detail.push(tr("as administrator", "jako správce").into())
+                                }
+                                Elevation::Unknown if !self.admin => {
+                                    detail.push(tr("higher rights", "vyšší práva").into())
+                                }
                                 _ => {}
                             }
-                            ui.add(egui::Label::new(RichText::new(detail.join("  ·  ")).size(12.0).color(p.text2)).truncate());
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(detail.join("  ·  "))
+                                        .size(12.0)
+                                        .color(p.text2),
+                                )
+                                .truncate(),
+                            );
                         });
                     });
                 });
@@ -794,7 +1100,11 @@ impl HeMiUnlockerApp {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_space(40.0);
-                    ui.label(RichText::new(glyph::WARNING.to_string()).font(theme::icon(12.0)).color(p.caution));
+                    ui.label(
+                        RichText::new(glyph::WARNING.to_string())
+                            .font(theme::icon(12.0))
+                            .color(p.caution),
+                    );
                     ui.add(egui::Label::new(RichText::new(n).size(12.0).color(p.text2)).wrap());
                 });
             }
@@ -804,10 +1114,10 @@ impl HeMiUnlockerApp {
     fn footer(&self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
         let p = self.p;
         if let Some(t) = &self.toast {
-            if info_bar(ui, &p, t.tone, &t.text, Some(())) {
+            // floating above the buttons at the bottom
+            if toast(ui.ctx(), &p, t.tone, &t.text, 64.0) {
                 acts.push(Action::DismissToast);
             }
-            ui.add_space(8.0);
         }
         ui.horizontal(|ui| {
             ui.set_min_height(32.0);
@@ -836,9 +1146,26 @@ impl HeMiUnlockerApp {
         let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("drop")));
         let r = ctx.content_rect().shrink(14.0);
         painter.rect_filled(r, CARD_RADIUS, p.bg.gamma_multiply(0.94));
-        painter.rect_stroke(r, CARD_RADIUS, Stroke::new(2.0, p.accent), StrokeKind::Inside);
-        painter.text(r.center() - vec2(0.0, 22.0), Align2::CENTER_CENTER, glyph::OPEN_FILE, theme::icon(36.0), p.accent_text);
-        painter.text(r.center() + vec2(0.0, 22.0), Align2::CENTER_CENTER, tr("Drop it here", "Pusť ho sem"), theme::semibold(20.0), p.text);
+        painter.rect_stroke(
+            r,
+            CARD_RADIUS,
+            Stroke::new(2.0, p.accent),
+            StrokeKind::Inside,
+        );
+        painter.text(
+            r.center() - vec2(0.0, 22.0),
+            Align2::CENTER_CENTER,
+            glyph::OPEN_FILE,
+            theme::icon(36.0),
+            p.accent_text,
+        );
+        painter.text(
+            r.center() + vec2(0.0, 22.0),
+            Align2::CENTER_CENTER,
+            tr("Drop it here", "Pusť ho sem"),
+            theme::semibold(20.0),
+            p.text,
+        );
     }
 
     fn dialog(&mut self, ctx: &egui::Context) {
@@ -888,34 +1215,64 @@ impl HeMiUnlockerApp {
             .stroke(Stroke::new(1.0, p.card_stroke))
             .corner_radius(8)
             .shadow(ctx.global_style().visuals.window_shadow);
-        let modal = egui::Modal::new(Id::unique("confirm")).backdrop_color(p.smoke).frame(frame).show(ctx, |ui| {
-            let width = 440.0;
-            ui.set_width(width);
-            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            egui::Frame::new().inner_margin(Margin { left: 24, right: 24, top: 22, bottom: 24 }).show(ui, |ui| {
-                ui.set_width(width - 48.0);
-                ui.label(RichText::new(title).font(theme::semibold(20.0)).color(p.text));
-                ui.add_space(12.0);
-                ui.add(egui::Label::new(RichText::new(text).size(14.0).color(p.text)).wrap());
-            });
-            egui::Frame::new()
-                .fill(p.dialog_foot)
-                .corner_radius(CornerRadius { nw: 0, ne: 0, sw: 8, se: 8 })
-                .inner_margin(Margin::same(24))
-                .show(ui, |ui| {
-                    ui.set_width(width - 48.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let half = (width - 48.0 - 8.0) / 2.0;
-                        if Btn::new(primary).accent().width(half).show(ui, &p).clicked() {
-                            choice = Some(true);
-                        }
-                        if Btn::new(tr("Cancel", "Zrušit")).width(half).show(ui, &p).clicked() {
-                            choice = Some(false);
-                        }
+        let modal = egui::Modal::new(Id::unique("confirm"))
+            .backdrop_color(p.smoke)
+            .frame(frame)
+            .show(ctx, |ui| {
+                let width = 440.0;
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                egui::Frame::new()
+                    .inner_margin(Margin {
+                        left: 24,
+                        right: 24,
+                        top: 22,
+                        bottom: 24,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(width - 48.0);
+                        ui.label(
+                            RichText::new(title)
+                                .font(theme::semibold(20.0))
+                                .color(p.text),
+                        );
+                        ui.add_space(12.0);
+                        ui.add(
+                            egui::Label::new(RichText::new(text).size(14.0).color(p.text)).wrap(),
+                        );
                     });
-                });
-        });
+                egui::Frame::new()
+                    .fill(p.dialog_foot)
+                    .corner_radius(CornerRadius {
+                        nw: 0,
+                        ne: 0,
+                        sw: 8,
+                        se: 8,
+                    })
+                    .inner_margin(Margin::same(24))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 48.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let half = (width - 48.0 - 8.0) / 2.0;
+                            if Btn::new(primary)
+                                .accent()
+                                .width(half)
+                                .show(ui, &p)
+                                .clicked()
+                            {
+                                choice = Some(true);
+                            }
+                            if Btn::new(tr("Cancel", "Zrušit"))
+                                .width(half)
+                                .show(ui, &p)
+                                .clicked()
+                            {
+                                choice = Some(false);
+                            }
+                        });
+                    });
+            });
         if modal.should_close() {
             choice = choice.or(Some(false));
         }
@@ -946,7 +1303,16 @@ impl HeMiUnlockerApp {
                     }
                     // applied anyway; only keeping it for the next start failed
                     if let Err(e) = l.save() {
-                        self.toast(format!("{}: {e}", tr("The appearance could not be saved", "Vzhled se nepodařilo uložit")), Tone::Caution);
+                        self.toast(
+                            format!(
+                                "{}: {e}",
+                                tr(
+                                    "The appearance could not be saved",
+                                    "Vzhled se nepodařilo uložit"
+                                )
+                            ),
+                            Tone::Caution,
+                        );
                     }
                     crate::i18n::set(l.language);
                     if l.logging && !self.look.logging {
@@ -954,7 +1320,9 @@ impl HeMiUnlockerApp {
                     }
                     self.look = l;
                     // the new colors at once, not after the next look at the theme
-                    self.theme_checked = Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now);
+                    self.theme_checked = Instant::now()
+                        .checked_sub(Duration::from_secs(5))
+                        .unwrap_or_else(Instant::now);
                 }
                 Action::PickFiles | Action::PickFolder => {
                     if let Some(t) = self.pick(matches!(a, Action::PickFolder))
@@ -973,7 +1341,13 @@ impl HeMiUnlockerApp {
                     if procs::relaunch_elevated(None, &self.targets) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     } else {
-                        self.toast(tr("Running as administrator was cancelled.", "Spuštění jako správce bylo zrušeno."), Tone::Caution);
+                        self.toast(
+                            tr(
+                                "Running as administrator was cancelled.",
+                                "Spuštění jako správce bylo zrušeno.",
+                            ),
+                            Tone::Caution,
+                        );
                     }
                 }
                 Action::DismissToast => self.toast = None,
@@ -981,14 +1355,30 @@ impl HeMiUnlockerApp {
                 Action::Open(target) => procs::shell_open(&target),
                 Action::TakeOwnership => {
                     if !crate::ownership::start(&self.targets) {
-                        crate::log::write("Take ownership: the start as administrator was cancelled");
-                        self.toast(tr("Ownership needs administrator rights.", "Převzetí vlastnictví potřebuje oprávnění správce."), Tone::Caution);
+                        crate::log::write(
+                            "Take ownership: the start as administrator was cancelled",
+                        );
+                        self.toast(
+                            tr(
+                                "Ownership needs administrator rights.",
+                                "Převzetí vlastnictví potřebuje oprávnění správce.",
+                            ),
+                            Tone::Caution,
+                        );
                     }
                 }
                 Action::UndoOwnership => {
                     if !crate::ownership::start_restore() {
-                        crate::log::write("Undo ownership: the start as administrator was cancelled");
-                        self.toast(tr("Undoing needs administrator rights.", "Vrácení potřebuje oprávnění správce."), Tone::Caution);
+                        crate::log::write(
+                            "Undo ownership: the start as administrator was cancelled",
+                        );
+                        self.toast(
+                            tr(
+                                "Undoing needs administrator rights.",
+                                "Vrácení potřebuje oprávnění správce.",
+                            ),
+                            Tone::Caution,
+                        );
                     }
                 }
                 Action::Launcher => crate::launcher::open(),
@@ -998,14 +1388,21 @@ impl HeMiUnlockerApp {
                 Action::ToggleMenu => match crate::shell_menu::set(!self.menu_on) {
                     Ok(()) => {
                         self.menu_on = !self.menu_on;
-                        crate::log::write(if self.menu_on { "Context menu item turned on" } else { "Context menu item turned off" });
+                        crate::log::write(if self.menu_on {
+                            "Context menu item turned on"
+                        } else {
+                            "Context menu item turned off"
+                        });
                         let text = if self.menu_on {
                             tr(
-                                "The item is in the File Explorer menu (in Windows 11 under “Show more options”).",
-                                "Položka je v nabídce Průzkumníka souborů (ve Windows 11 pod „Zobrazit další možnosti“).",
+                                "The item is in the File Explorer menu (in Windows 11 under “Show more options” – or turn on “Full menu” below).",
+                                "Položka je v nabídce Průzkumníka souborů (ve Windows 11 pod „Zobrazit další možnosti“ – nebo zapni níže „Celá nabídka“).",
                             )
                         } else {
-                            tr("The item was removed from the File Explorer menu.", "Položka byla z nabídky Průzkumníka souborů odebrána.")
+                            tr(
+                                "The item was removed from the File Explorer menu.",
+                                "Položka byla z nabídky Průzkumníka souborů odebrána.",
+                            )
                         };
                         self.toast(text, Tone::Success);
                         // Windows 11 hides it under "Show more options": "Take ownership" right in the new menu offered
@@ -1021,13 +1418,34 @@ impl HeMiUnlockerApp {
                     }
                 },
                 Action::ToggleRunas => self.set_runas(!self.runas_on),
+                Action::ToggleClassic => match crate::shell_menu::set_classic(!self.classic_on) {
+                    Ok(()) => {
+                        self.classic_on = crate::shell_menu::classic_is_on();
+                        crate::log::write(if self.classic_on {
+                            "Full context menu turned on"
+                        } else {
+                            "Full context menu turned off"
+                        });
+                        self.toast(
+                            tr(
+                                "It applies after the next sign-in.",
+                                "Projeví se po dalším přihlášení.",
+                            ),
+                            Tone::Success,
+                        );
+                    }
+                    Err(e) => self.toast(e, Tone::Critical),
+                },
                 Action::OpenLog => match crate::log::file().filter(|f| f.is_file()) {
                     // as administrator no app of the user is started with the file (the user may change which one
                     // opens .txt): shown in File Explorer instead
                     Some(f) if self.admin => procs::show_in_explorer(&f.display().to_string()),
                     Some(f) => procs::shell_open(&f.display().to_string()),
                     None => self.toast(
-                        tr("There is no log yet. Turn on Logging first.", "Protokol zatím neexistuje. Nejdřív zapni Protokolování."),
+                        tr(
+                            "There is no log yet. Turn on Logging first.",
+                            "Protokol zatím neexistuje. Nejdřív zapni Protokolování.",
+                        ),
                         Tone::Caution,
                     ),
                 },
@@ -1036,7 +1454,13 @@ impl HeMiUnlockerApp {
                         let _ = std::fs::create_dir_all(&d);
                         procs::open_folder(&d);
                     }
-                    None => self.toast(tr("The settings folder was not found.", "Složka nastavení se nenašla."), Tone::Caution),
+                    None => self.toast(
+                        tr(
+                            "The settings folder was not found.",
+                            "Složka nastavení se nenašla.",
+                        ),
+                        Tone::Caution,
+                    ),
                 },
             }
         }
@@ -1051,7 +1475,13 @@ impl eframe::App for HeMiUnlockerApp {
         ctx.request_repaint_after(Duration::from_secs(2));
 
         // files dropped from Explorer
-        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
         if !dropped.is_empty() {
             self.about = false;
             self.set_targets(&ctx, dropped);
@@ -1067,19 +1497,32 @@ impl eframe::App for HeMiUnlockerApp {
         let mut acts = Vec::new();
         if !self.about {
             egui::Panel::bottom("footer")
-                .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin { left: 28, right: 28, top: 8, bottom: 16 }))
+                .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin {
+                    left: 28,
+                    right: 28,
+                    top: 8,
+                    bottom: 16,
+                }))
                 .show_separator_line(false)
                 .show(ui, |ui| self.footer(ui, &mut acts));
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin { left: 28, right: 28, top: 14, bottom: 4 }))
+            .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin {
+                left: 28,
+                right: 28,
+                top: 14,
+                bottom: 4,
+            }))
             .show(ui, |ui| {
                 self.header(ui, &mut acts);
                 if self.about {
                     // more than fits a small window: the settings scroll
-                    egui::ScrollArea::vertical().id_salt("settings").auto_shrink([false, false]).show(ui, |ui| {
-                        self.about_page(ui, &mut acts);
-                    });
+                    egui::ScrollArea::vertical()
+                        .id_salt("settings")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            self.about_page(ui, &mut acts);
+                        });
                     return;
                 }
                 self.target_card(ui, &mut acts);
@@ -1116,12 +1559,18 @@ impl HasWindowHandle for Parent {
 impl HasDisplayHandle for Parent {
     fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
         // SAFETY: the display of Windows has no data of its own, it is always valid
-        Ok(unsafe { DisplayHandle::borrow_raw(RawDisplayHandle::Windows(WindowsDisplayHandle::new())) })
+        Ok(unsafe {
+            DisplayHandle::borrow_raw(RawDisplayHandle::Windows(WindowsDisplayHandle::new()))
+        })
     }
 }
 
 fn section(ui: &mut egui::Ui, p: &Palette, text: &str) {
-    ui.label(RichText::new(text).font(theme::semibold(14.0)).color(p.text));
+    ui.label(
+        RichText::new(text)
+            .font(theme::semibold(14.0))
+            .color(p.text),
+    );
     ui.add_space(4.0);
 }
 
@@ -1131,7 +1580,12 @@ fn card<R>(ui: &mut egui::Ui, p: &Palette, add: impl FnOnce(&mut egui::Ui) -> R)
         .fill(p.card)
         .stroke(Stroke::new(1.0, p.card_stroke))
         .corner_radius(CARD_RADIUS)
-        .inner_margin(Margin { left: 16, right: 14, top: 10, bottom: 10 })
+        .inner_margin(Margin {
+            left: 16,
+            right: 14,
+            top: 10,
+            bottom: 10,
+        })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -1142,15 +1596,25 @@ fn card<R>(ui: &mut egui::Ui, p: &Palette, add: impl FnOnce(&mut egui::Ui) -> R)
 /// A row of fixed height with the items centred vertically.
 fn row_layout(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui)) {
     let w = ui.available_width();
-    ui.allocate_ui_with_layout(vec2(w, height), Layout::left_to_right(Align::Center), |ui| {
-        ui.set_min_size(vec2(w, height));
-        add(ui)
-    });
+    ui.allocate_ui_with_layout(
+        vec2(w, height),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_min_size(vec2(w, height));
+            add(ui)
+        },
+    );
 }
 
 fn glyph_box(ui: &mut egui::Ui, g: char, size: f32, color: Color32) {
     let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, g, theme::icon(size), color);
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        g,
+        theme::icon(size),
+        color,
+    );
 }
 
 fn two_lines(ui: &mut egui::Ui, p: &Palette, title: &str, detail: &str) {
@@ -1164,10 +1628,21 @@ fn two_lines(ui: &mut egui::Ui, p: &Palette, title: &str, detail: &str) {
 fn empty_hint(ui: &mut egui::Ui, p: &Palette) {
     ui.add_space(ui.available_height() * 0.22);
     ui.vertical_centered(|ui| {
-        ui.label(RichText::new(glyph::UNLOCK.to_string()).font(theme::icon(44.0)).color(p.text3));
+        ui.label(
+            RichText::new(glyph::UNLOCK.to_string())
+                .font(theme::icon(44.0))
+                .color(p.text3),
+        );
         ui.add_space(10.0);
-        let head = tr("Which program is holding my file?", "Který program drží můj soubor?");
-        ui.label(RichText::new(head).font(theme::semibold(16.0)).color(p.text));
+        let head = tr(
+            "Which program is holding my file?",
+            "Který program drží můj soubor?",
+        );
+        ui.label(
+            RichText::new(head)
+                .font(theme::semibold(16.0))
+                .color(p.text),
+        );
         ui.add_space(2.0);
         let text = tr(
             "Choose a file or folder and HeMiUnlocker shows what has it open.",
@@ -1189,21 +1664,106 @@ fn info_bar(ui: &mut egui::Ui, p: &Palette, tone: Tone, text: &str, closable: Op
         .fill(bg)
         .stroke(Stroke::new(1.0, p.card_stroke))
         .corner_radius(CONTROL_RADIUS)
-        .inner_margin(Margin { left: 14, right: 6, top: 6, bottom: 6 })
+        .inner_margin(Margin {
+            left: 14,
+            right: 6,
+            top: 6,
+            bottom: 6,
+        })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             row_layout(ui, 32.0, |ui| {
-                ui.label(RichText::new(g.to_string()).font(theme::icon(16.0)).color(fg));
+                ui.label(
+                    RichText::new(g.to_string())
+                        .font(theme::icon(16.0))
+                        .color(fg),
+                );
                 ui.add_space(4.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if closable.is_some() && Btn::new("").icon(glyph::CLOSE).subtle().show(ui, p).clicked() {
+                    if closable.is_some()
+                        && Btn::new("")
+                            .icon(glyph::CLOSE)
+                            .subtle()
+                            .show(ui, p)
+                            .clicked()
+                    {
                         closed = true;
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(text).size(13.0).color(p.text)).truncate());
+                        ui.add(
+                            egui::Label::new(RichText::new(text).size(13.0).color(p.text))
+                                .truncate(),
+                        );
                     });
                 });
             });
+        });
+    closed
+}
+
+/// A short notice floating above the bottom of the window, like a toast: it does not push the page, fades in, has a
+/// shadow and a close button. Returns true when it was closed.
+fn toast(ctx: &egui::Context, p: &Palette, tone: Tone, text: &str, bottom: f32) -> bool {
+    let (fg, g) = match tone {
+        Tone::Success => (p.success, glyph::COMPLETED),
+        Tone::Caution => (p.caution, glyph::WARNING),
+        Tone::Critical => (p.critical, glyph::ERROR),
+    };
+    let id = egui::Id::unique("hemi-toast");
+    // a new text comes in again from a little lower
+    let shown = ctx.animate_bool_with_time(id.with(text), true, 0.18);
+    let text_width = (ctx.content_rect().width() - 48.0).clamp(160.0, 520.0) - 70.0;
+    let mut closed = false;
+    egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .anchor(
+            Align2::CENTER_BOTTOM,
+            vec2(0.0, -bottom + (1.0 - shown) * 10.0),
+        )
+        .show(ctx, |ui| {
+            ui.multiply_opacity(shown);
+            egui::Frame::new()
+                .fill(p.dialog)
+                .stroke(Stroke::new(1.0, p.card_stroke))
+                .corner_radius(CARD_RADIUS)
+                .shadow(egui::Shadow {
+                    offset: [0, 6],
+                    blur: 22,
+                    spread: 0,
+                    color: Color32::from_black_alpha(if p.light { 40 } else { 120 }),
+                })
+                .inner_margin(Margin {
+                    left: 14,
+                    right: 6,
+                    top: 6,
+                    bottom: 6,
+                })
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(32.0);
+                        ui.label(
+                            RichText::new(g.to_string())
+                                .font(theme::icon(16.0))
+                                .color(fg),
+                        );
+                        ui.add_space(6.0);
+                        ui.allocate_ui(vec2(text_width, 32.0), |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(text).size(13.0).color(p.text))
+                                    .wrap(),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        if Btn::new("")
+                            .icon(glyph::CLOSE)
+                            .subtle()
+                            .show(ui, p)
+                            .clicked()
+                        {
+                            closed = true;
+                        }
+                    });
+                });
         });
     closed
 }
@@ -1217,12 +1777,24 @@ fn toggle(ui: &mut egui::Ui, p: &Palette, on: bool) -> egui::Response {
     if on {
         painter.rect_filled(rect, 10, if hover { p.accent_hover } else { p.accent });
     } else {
-        painter.rect_filled(rect, 10, if hover { p.subtle_hover } else { Color32::TRANSPARENT });
+        painter.rect_filled(
+            rect,
+            10,
+            if hover {
+                p.subtle_hover
+            } else {
+                Color32::TRANSPARENT
+            },
+        );
         painter.rect_stroke(rect, 10, Stroke::new(1.0, p.text2), StrokeKind::Inside);
     }
     let r = if hover { 7.0 } else { 6.0 };
     let x = egui::lerp((rect.left() + 10.0)..=(rect.right() - 10.0), t);
-    painter.circle_filled(pos2(x, rect.center().y), r, if on { p.on_accent } else { p.text2 });
+    painter.circle_filled(
+        pos2(x, rect.center().y),
+        r,
+        if on { p.on_accent } else { p.text2 },
+    );
     resp
 }
 
@@ -1246,7 +1818,15 @@ struct Btn<'a> {
 
 impl<'a> Btn<'a> {
     fn new(text: &'a str) -> Self {
-        Btn { text, icon: None, kind: Kind::Standard, enabled: true, tint: None, tip: None, width: None }
+        Btn {
+            text,
+            icon: None,
+            kind: Kind::Standard,
+            enabled: true,
+            tint: None,
+            tip: None,
+            width: None,
+        }
     }
     fn icon(mut self, g: char) -> Self {
         self.icon = Some(g);
@@ -1278,37 +1858,86 @@ impl<'a> Btn<'a> {
     }
 
     fn show(self, ui: &mut egui::Ui, p: &Palette) -> egui::Response {
-        let text = (!self.text.is_empty()).then(|| ui.painter().layout_no_wrap(self.text.to_string(), theme::body(14.0), Color32::PLACEHOLDER));
-        let icon = self.icon.map(|g| ui.painter().layout_no_wrap(g.to_string(), theme::icon(14.0), Color32::PLACEHOLDER));
-        let gap = if text.is_some() && icon.is_some() { 8.0 } else { 0.0 };
-        let content = text.as_ref().map_or(0.0, |g| g.size().x) + icon.as_ref().map_or(0.0, |g| g.size().x) + gap;
+        let text = (!self.text.is_empty()).then(|| {
+            ui.painter().layout_no_wrap(
+                self.text.to_string(),
+                theme::body(14.0),
+                Color32::PLACEHOLDER,
+            )
+        });
+        let icon = self.icon.map(|g| {
+            ui.painter()
+                .layout_no_wrap(g.to_string(), theme::icon(14.0), Color32::PLACEHOLDER)
+        });
+        let gap = if text.is_some() && icon.is_some() {
+            8.0
+        } else {
+            0.0
+        };
+        let content = text.as_ref().map_or(0.0, |g| g.size().x)
+            + icon.as_ref().map_or(0.0, |g| g.size().x)
+            + gap;
         let pad = if text.is_none() { 9.0 } else { 12.0 };
         let w = self.width.unwrap_or(content + pad * 2.0).max(32.0);
-        let sense = if self.enabled { Sense::click() } else { Sense::hover() };
+        let sense = if self.enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
         let (rect, mut resp) = ui.allocate_exact_size(vec2(w, 32.0), sense);
         if ui.is_rect_visible(rect) {
             let (down, hover) = (resp.is_pointer_button_down_on(), resp.hovered());
             let (fill, stroke, bottom, fg) = match (self.kind, self.enabled) {
                 (_, false) => (
-                    if self.kind == Kind::Subtle { Color32::TRANSPARENT } else { p.control_disabled },
-                    if self.kind == Kind::Subtle { Color32::TRANSPARENT } else { p.control_stroke },
+                    if self.kind == Kind::Subtle {
+                        Color32::TRANSPARENT
+                    } else {
+                        p.control_disabled
+                    },
+                    if self.kind == Kind::Subtle {
+                        Color32::TRANSPARENT
+                    } else {
+                        p.control_stroke
+                    },
                     None,
                     p.text3,
                 ),
                 (Kind::Accent, _) => (
-                    if down { p.accent_pressed } else if hover { p.accent_hover } else { p.accent },
+                    if down {
+                        p.accent_pressed
+                    } else if hover {
+                        p.accent_hover
+                    } else {
+                        p.accent
+                    },
                     Color32::TRANSPARENT,
                     (!down).then(|| Color32::from_black_alpha(if p.light { 60 } else { 40 })),
-                    if down { p.on_accent.gamma_multiply(0.8) } else { p.on_accent },
+                    if down {
+                        p.on_accent.gamma_multiply(0.8)
+                    } else {
+                        p.on_accent
+                    },
                 ),
                 (Kind::Standard, _) => (
-                    if down { p.control_pressed } else if hover { p.control_hover } else { p.control },
+                    if down {
+                        p.control_pressed
+                    } else if hover {
+                        p.control_hover
+                    } else {
+                        p.control
+                    },
                     p.control_stroke,
                     (!down).then_some(p.control_stroke_bottom),
                     if down { p.text2 } else { p.text },
                 ),
                 (Kind::Subtle, _) => (
-                    if down { p.subtle_pressed } else if hover { p.subtle_hover } else { Color32::TRANSPARENT },
+                    if down {
+                        p.subtle_pressed
+                    } else if hover {
+                        p.subtle_hover
+                    } else {
+                        Color32::TRANSPARENT
+                    },
                     Color32::TRANSPARENT,
                     None,
                     if down { p.text2 } else { p.text },
@@ -1317,16 +1946,29 @@ impl<'a> Btn<'a> {
             let painter = ui.painter();
             painter.rect_filled(rect, CONTROL_RADIUS, fill);
             if stroke != Color32::TRANSPARENT {
-                painter.rect_stroke(rect, CONTROL_RADIUS, Stroke::new(1.0, stroke), StrokeKind::Inside);
+                painter.rect_stroke(
+                    rect,
+                    CONTROL_RADIUS,
+                    Stroke::new(1.0, stroke),
+                    StrokeKind::Inside,
+                );
             }
             if let Some(b) = bottom {
                 let r = CONTROL_RADIUS as f32;
                 let y = rect.bottom() - 0.5;
-                painter.hline(rect.left() + r - 1.0..=rect.right() - r + 1.0, y, Stroke::new(1.0, b));
+                painter.hline(
+                    rect.left() + r - 1.0..=rect.right() - r + 1.0,
+                    y,
+                    Stroke::new(1.0, b),
+                );
             }
             let mut x = rect.center().x - content / 2.0;
             if let Some(g) = icon {
-                let c = if self.enabled { self.tint.unwrap_or(fg) } else { fg };
+                let c = if self.enabled {
+                    self.tint.unwrap_or(fg)
+                } else {
+                    fg
+                };
                 let y = rect.center().y - g.size().y / 2.0;
                 let gw = g.size().x;
                 painter.galley(pos2(x, y), g, c);
@@ -1356,7 +1998,12 @@ fn button_row(ui: &mut egui::Ui, p: &Palette, items: &[(&str, &str)]) -> Option<
     // as many in a row as fit with the longest text whole
     let longest = items
         .iter()
-        .map(|(t, _)| ui.painter().layout_no_wrap(t.to_string(), crate::theme::body(14.0), p.text).size().x)
+        .map(|(t, _)| {
+            ui.painter()
+                .layout_no_wrap(t.to_string(), crate::theme::body(14.0), p.text)
+                .size()
+                .x
+        })
         .fold(0.0_f32, f32::max);
     while cols > 1 && (w - gap * (cols - 1) as f32) / cols as f32 <= longest + 28.0 {
         cols -= 1;
@@ -1386,18 +2033,53 @@ fn button_row(ui: &mut egui::Ui, p: &Palette, items: &[(&str, &str)]) -> Option<
 
 /// A ComboBox of WinUI: a standard button with the chosen text and a chevron; the list opens below it.
 /// Returns the index chosen this frame.
-fn dropdown(ui: &mut egui::Ui, p: &Palette, current: usize, items: &[&str], width: f32) -> Option<usize> {
+fn dropdown(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    current: usize,
+    items: &[&str],
+    width: f32,
+) -> Option<usize> {
     let text = items.get(current).copied().unwrap_or("");
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
     let (down, hover) = (resp.is_pointer_button_down_on(), resp.hovered());
     let painter = ui.painter();
-    painter.rect_filled(rect, CONTROL_RADIUS, if down { p.control_pressed } else if hover { p.control_hover } else { p.control });
-    painter.rect_stroke(rect, CONTROL_RADIUS, Stroke::new(1.0, p.control_stroke), StrokeKind::Inside);
+    painter.rect_filled(
+        rect,
+        CONTROL_RADIUS,
+        if down {
+            p.control_pressed
+        } else if hover {
+            p.control_hover
+        } else {
+            p.control
+        },
+    );
+    painter.rect_stroke(
+        rect,
+        CONTROL_RADIUS,
+        Stroke::new(1.0, p.control_stroke),
+        StrokeKind::Inside,
+    );
     let r = CONTROL_RADIUS as f32;
-    painter.hline(rect.left() + r - 1.0..=rect.right() - r + 1.0, rect.bottom() - 0.5, Stroke::new(1.0, p.control_stroke_bottom));
+    painter.hline(
+        rect.left() + r - 1.0..=rect.right() - r + 1.0,
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, p.control_stroke_bottom),
+    );
     let label = painter.layout(text.to_string(), theme::body(14.0), p.text, width - 48.0);
-    painter.galley(pos2(rect.left() + 12.0, rect.center().y - label.size().y / 2.0), label, p.text);
-    painter.text(pos2(rect.right() - 16.0, rect.center().y), Align2::CENTER_CENTER, glyph::CHEVRON_DOWN, theme::icon(12.0), p.text2);
+    painter.galley(
+        pos2(rect.left() + 12.0, rect.center().y - label.size().y / 2.0),
+        label,
+        p.text,
+    );
+    painter.text(
+        pos2(rect.right() - 16.0, rect.center().y),
+        Align2::CENTER_CENTER,
+        glyph::CHEVRON_DOWN,
+        theme::icon(12.0),
+        p.text2,
+    );
     if hover {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
     }
@@ -1409,13 +2091,30 @@ fn dropdown(ui: &mut egui::Ui, p: &Palette, current: usize, items: &[&str], widt
             let (r, row) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
             let painter = ui.painter();
             if row.hovered() || on {
-                painter.rect_filled(r, 4, if row.hovered() { p.subtle_hover } else { p.subtle_pressed });
+                painter.rect_filled(
+                    r,
+                    4,
+                    if row.hovered() {
+                        p.subtle_hover
+                    } else {
+                        p.subtle_pressed
+                    },
+                );
             }
             if on {
-                let bar = egui::Rect::from_center_size(pos2(r.left() + 2.0, r.center().y), vec2(3.0, 16.0));
+                let bar = egui::Rect::from_center_size(
+                    pos2(r.left() + 2.0, r.center().y),
+                    vec2(3.0, 16.0),
+                );
                 painter.rect_filled(bar, 2, p.accent);
             }
-            painter.text(pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, *item, theme::body(14.0), p.text);
+            painter.text(
+                pos2(r.left() + 14.0, r.center().y),
+                Align2::LEFT_CENTER,
+                *item,
+                theme::body(14.0),
+                p.text,
+            );
             if row.clicked() {
                 chosen = Some(i);
                 ui.close();

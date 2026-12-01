@@ -53,7 +53,11 @@ pub fn plural<'a>(n: usize, one: &'a str, few: &'a str, many: &'a str) -> &'a st
 
 /// "{n} item(s)" in the language of the app, with the right form for the count.
 pub fn count(n: usize, en: [&str; 2], cs: [&str; 3]) -> String {
-    tr(plural(n, en[0], en[1], en[1]), plural(n, cs[0], cs[1], cs[2])).replace("{n}", &n.to_string())
+    tr(
+        plural(n, en[0], en[1], en[1]),
+        plural(n, cs[0], cs[1], cs[2]),
+    )
+    .replace("{n}", &n.to_string())
 }
 
 #[cfg(test)]
@@ -63,6 +67,11 @@ mod tests {
     #[test]
     fn czech_plural() {
         let f = |n| plural(n, "položka", "položky", "položek");
-        assert_eq!([f(0), f(1), f(2), f(4), f(5), f(22)], ["položek", "položka", "položky", "položky", "položek", "položek"]);
+        assert_eq!(
+            [f(0), f(1), f(2), f(4), f(5), f(22)],
+            [
+                "položek", "položka", "položky", "položky", "položek", "položek"
+            ]
+        );
     }
 }

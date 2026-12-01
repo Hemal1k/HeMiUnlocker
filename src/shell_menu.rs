@@ -11,7 +11,10 @@ use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::*;
 
 /// The keys of the item: for files and for folders.
-const ITEMS: [&str; 2] = [r"Software\Classes\*\shell\HeMiUnlocker", r"Software\Classes\Directory\shell\HeMiUnlocker"];
+const ITEMS: [&str; 2] = [
+    r"Software\Classes\*\shell\HeMiUnlocker",
+    r"Software\Classes\Directory\shell\HeMiUnlocker",
+];
 
 /// The name of the submenu (the same in every language).
 const TEXT: &str = "HeMiUnlocker";
@@ -23,9 +26,24 @@ fn exe() -> Option<String> {
 /// The items of the submenu: key, text, command, and whether it needs administrator rights (the shield of UAC).
 fn items(exe: &str) -> [(&'static str, &'static str, String, bool); 3] {
     [
-        ("1open", tr("Open in HeMiUnlocker", "Otevřít v HeMiUnlockeru"), format!("\"{exe}\" \"%1\""), false),
-        ("2unlock", tr("Unlock", "Odemknout"), format!("\"{exe}\" {} \"%1\"", crate::unlock::SWITCH), false),
-        ("3ownership", tr("Take ownership", "Převzít vlastnictví"), format!("\"{exe}\" {} \"%1\"", crate::ownership::SWITCH), true),
+        (
+            "1open",
+            tr("Open in HeMiUnlocker", "Otevřít v HeMiUnlockeru"),
+            format!("\"{exe}\" \"%1\""),
+            false,
+        ),
+        (
+            "2unlock",
+            tr("Unlock", "Odemknout"),
+            format!("\"{exe}\" {} \"%1\"", crate::unlock::SWITCH),
+            false,
+        ),
+        (
+            "3ownership",
+            tr("Take ownership", "Převzít vlastnictví"),
+            format!("\"{exe}\" {} \"%1\"", crate::ownership::SWITCH),
+            true,
+        ),
     ]
 }
 fn read(key: &str, name: Option<&str>) -> Option<String> {
@@ -40,7 +58,15 @@ fn read_in(root: HKEY, key: &str, name: Option<&str>) -> Option<String> {
     // SAFETY: the names end with a NUL (or the value name is null for the default value); `size` is the size of the
     // buffer in bytes
     let r = unsafe {
-        RegGetValueW(root, k.as_ptr(), n.as_ref().map_or(null(), |n| n.as_ptr()), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr() as _, &mut size)
+        RegGetValueW(
+            root,
+            k.as_ptr(),
+            n.as_ref().map_or(null(), |n| n.as_ptr()),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buf.as_mut_ptr() as _,
+            &mut size,
+        )
     };
     (r == ERROR_SUCCESS).then(|| crate::locks::from_wide(&buf))
 }
@@ -53,7 +79,17 @@ pub(crate) fn write(key: &str, name: Option<&str>, value: &str) -> Result<(), St
     // is closed after the write
     unsafe {
         let mut hkey: HKEY = null_mut();
-        let r = RegCreateKeyExW(HKEY_CURRENT_USER, k.as_ptr(), 0, null(), 0, KEY_WRITE, null(), &mut hkey, null_mut());
+        let r = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            k.as_ptr(),
+            0,
+            null(),
+            0,
+            KEY_WRITE,
+            null(),
+            &mut hkey,
+            null_mut(),
+        );
         if r != ERROR_SUCCESS {
             return Err(write_error(r));
         }
@@ -74,12 +110,21 @@ pub(crate) fn write(key: &str, name: Option<&str>, value: &str) -> Result<(), St
 }
 
 fn write_error(r: u32) -> String {
-    format!("{}: {}", tr("Writing to the registry failed", "Zápis do registru se nepodařil"), crate::i18n::os_error(r))
+    format!(
+        "{}: {}",
+        tr(
+            "Writing to the registry failed",
+            "Zápis do registru se nepodařil"
+        ),
+        crate::i18n::os_error(r)
+    )
 }
 
 /// On: the submenu, or the single item of older versions (it is rewritten by `repair`).
 pub fn is_on() -> bool {
-    read(&format!(r"{}\shell\1open\command", ITEMS[0]), None).is_some() || read(&format!(r"{}\shell\open\command", ITEMS[0]), None).is_some() || read(&format!(r"{}\command", ITEMS[0]), None).is_some()
+    read(&format!(r"{}\shell\1open\command", ITEMS[0]), None).is_some()
+        || read(&format!(r"{}\shell\open\command", ITEMS[0]), None).is_some()
+        || read(&format!(r"{}\command", ITEMS[0]), None).is_some()
 }
 
 fn remove(key: &str) -> Result<(), String> {
@@ -87,7 +132,14 @@ fn remove(key: &str) -> Result<(), String> {
     // SAFETY: the key name ends with a NUL
     let r = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, k.as_ptr()) };
     if r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND {
-        return Err(format!("{}: {}", tr("The item could not be removed", "Položku se nepodařilo odebrat"), crate::i18n::os_error(r)));
+        return Err(format!(
+            "{}: {}",
+            tr(
+                "The item could not be removed",
+                "Položku se nepodařilo odebrat"
+            ),
+            crate::i18n::os_error(r)
+        ));
     }
     // the now empty key itself (RegDeleteTreeW leaves it); already gone is fine
     // SAFETY: the key name ends with a NUL
@@ -97,7 +149,14 @@ fn remove(key: &str) -> Result<(), String> {
 
 /// The items on (to this exe) or off.
 pub fn set(on: bool) -> Result<(), String> {
-    let exe = if on { Some(exe().ok_or(tr("Could not find out where HeMiUnlocker is.", "Nepodařilo se zjistit, kde je HeMiUnlocker."))?) } else { None };
+    let exe = if on {
+        Some(exe().ok_or(tr(
+            "Could not find out where HeMiUnlocker is.",
+            "Nepodařilo se zjistit, kde je HeMiUnlocker.",
+        ))?)
+    } else {
+        None
+    };
     // the menu off: "Take ownership" in the new menu goes with it
     if !on {
         set_runas(false)?;
@@ -133,11 +192,31 @@ fn set_for(exe: Option<&str>) -> Result<(), String> {
 
 /// The exe the submenu starts now (from its "Open" command, also of the older versions), if any.
 fn configured_exe() -> Option<PathBuf> {
-    let cmd = [format!(r"{}\shell\1open\command", ITEMS[0]), format!(r"{}\shell\open\command", ITEMS[0]), format!(r"{}\command", ITEMS[0])]
-        .iter()
-        .find_map(|k| read(k, None))?;
+    let cmd = [
+        format!(r"{}\shell\1open\command", ITEMS[0]),
+        format!(r"{}\shell\open\command", ITEMS[0]),
+        format!(r"{}\command", ITEMS[0]),
+    ]
+    .iter()
+    .find_map(|k| read(k, None))?;
     let rest = cmd.strip_prefix('"')?;
     Some(PathBuf::from(&rest[..rest.find('"')?]))
+}
+
+/// The full right-click menu of Windows 10 in Windows 11 – all items at once, without "Show more options". An empty
+/// InprocServer32 of this class switches the new menu off for this user; File Explorer reads it when it starts, so it
+/// applies after the next sign-in. (Some newer builds of Windows ignore it.)
+const CLASSIC: &str = r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}";
+
+pub fn classic_is_on() -> bool {
+    read(&format!(r"{CLASSIC}\InprocServer32"), None).is_some()
+}
+
+pub fn set_classic(on: bool) -> Result<(), String> {
+    if on {
+        return write(&format!(r"{CLASSIC}\InprocServer32"), None, "");
+    }
+    remove(CLASSIC)
 }
 
 /// "Take ownership" of a folder right in the new context menu of Windows 11. The new menu shows the static verb named
@@ -145,13 +224,13 @@ fn configured_exe() -> Option<PathBuf> {
 /// options" (tried on build 26300, 2026-11-26). Not documented by Microsoft, so optional and off by default. Only for
 /// folders: on files "runas" is "Run as administrator" of programs, and a whole drive is refused anyway. Windows asks
 /// for administrator rights by itself (the verb runas). In the registry of the user only.
-/// (The classic menu of Windows 10 – the class {86ca1aa0-…} with an empty InprocServer32 – is ignored by the new menu
-/// of these builds, so it is not offered any more.)
+/// (The full menu of Windows 10 – `CLASSIC` above – is an option of its own; some newer builds ignore it.)
 const RUNAS: &str = r"Software\Classes\Directory\shell\runas";
 
 /// The verb is there and it is ours (another program may use the same place).
 pub fn runas_is_on() -> bool {
-    read(&format!(r"{RUNAS}\command"), None).is_some_and(|c| c.to_ascii_lowercase().contains("hemiunlocker"))
+    read(&format!(r"{RUNAS}\command"), None)
+        .is_some_and(|c| c.to_ascii_lowercase().contains("hemiunlocker"))
 }
 
 pub fn set_runas(on: bool) -> Result<(), String> {
@@ -178,12 +257,21 @@ fn runas_to(exe: &str) -> Result<(), String> {
     write(RUNAS, Some("HasLUAShield"), "")?;
     write(RUNAS, Some("NoWorkingDirectory"), "")?;
     write(RUNAS, Some("Icon"), &format!("\"{exe}\",0"))?;
-    write(&format!(r"{RUNAS}\command"), None, &format!("\"{exe}\" {} \"%1\"", crate::ownership::SWITCH))
+    write(
+        &format!(r"{RUNAS}\command"),
+        None,
+        &format!("\"{exe}\" {} \"%1\"", crate::ownership::SWITCH),
+    )
 }
 
 /// Windows 11 (build 22000 and newer), where the new context menu hides the item.
 pub fn is_windows_11() -> bool {
-    read_in(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", Some("CurrentBuildNumber")).is_some_and(|b| is_11_build(&b))
+    read_in(
+        HKEY_LOCAL_MACHINE,
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+        Some("CurrentBuildNumber"),
+    )
+    .is_some_and(|b| is_11_build(&b))
 }
 
 fn is_11_build(build: &str) -> bool {
@@ -195,12 +283,20 @@ fn is_installed(me: &Path) -> bool {
     let key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\HeMiUnlocker_is1";
     let same = |a: &Path, b: &Path| match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
-        _ => a.display().to_string().eq_ignore_ascii_case(&b.display().to_string()),
+        _ => a
+            .display()
+            .to_string()
+            .eq_ignore_ascii_case(&b.display().to_string()),
     };
     [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
         .into_iter()
         .filter_map(|root| read_in(root, key, Some("InstallLocation")))
-        .any(|dir| same(&Path::new(dir.trim_end_matches('\\')).join("HeMiUnlocker.exe"), me))
+        .any(|dir| {
+            same(
+                &Path::new(dir.trim_end_matches('\\')).join("HeMiUnlocker.exe"),
+                me,
+            )
+        })
 }
 
 /// At each start of the window. The submenu is on but points to a place that is gone (HeMiUnlocker was moved), has the
@@ -232,7 +328,8 @@ fn repair_to(exe: &str) {
         read(key, Some("SubCommands")).is_none()
             || items(exe).iter().any(|(name, text, cmd, _)| {
                 let sub = format!(r"{key}\shell\{name}");
-                read(&format!(r"{sub}\command"), None).as_deref() != Some(cmd.as_str()) || read(&sub, Some("MUIVerb")).as_deref() != Some(*text)
+                read(&format!(r"{sub}\command"), None).as_deref() != Some(cmd.as_str())
+                    || read(&sub, Some("MUIVerb")).as_deref() != Some(*text)
             })
     });
     // best effort at a start: the switch in the settings tells a failure when the user turns the menu on

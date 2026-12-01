@@ -9,7 +9,9 @@ use std::process::Command;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
@@ -44,7 +46,8 @@ pub fn exe_path(pid: u32) -> Option<String> {
     let mut buf = [0u16; 2048];
     let mut len = buf.len() as u32;
     // SAFETY: a valid handle; `len` is the size of the buffer in characters and gets the length written
-    let ok = unsafe { QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) };
+    let ok =
+        unsafe { QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) };
     (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
 }
 
@@ -99,7 +102,8 @@ pub fn self_elevated() -> bool {
 fn creation_time(h: HANDLE) -> Option<u64> {
     // SAFETY: a valid process handle and four valid out pointers (FILETIME is plain data, zeroed is valid)
     unsafe {
-        let (mut c, mut e, mut k, mut u): (FILETIME, FILETIME, FILETIME, FILETIME) = (zeroed(), zeroed(), zeroed(), zeroed());
+        let (mut c, mut e, mut k, mut u): (FILETIME, FILETIME, FILETIME, FILETIME) =
+            (zeroed(), zeroed(), zeroed(), zeroed());
         (GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u) != 0)
             .then_some((u64::from(c.dwHighDateTime) << 32) | u64::from(c.dwLowDateTime))
     }
@@ -108,7 +112,14 @@ fn creation_time(h: HANDLE) -> Option<u64> {
 /// Processes that must never be ended (Windows would stop or restart).
 pub fn is_protected(pid: u32, exe: Option<&str>) -> bool {
     const SYSTEM: [&str; 9] = [
-        "csrss.exe", "wininit.exe", "winlogon.exe", "smss.exe", "services.exe", "lsass.exe", "lsaiso.exe", "dwm.exe",
+        "csrss.exe",
+        "wininit.exe",
+        "winlogon.exe",
+        "smss.exe",
+        "services.exe",
+        "lsass.exe",
+        "lsaiso.exe",
+        "dwm.exe",
         "fontdrvhost.exe",
     ];
     if pid <= 4 || pid == std::process::id() {
@@ -124,12 +135,17 @@ pub fn is_protected(pid: u32, exe: Option<&str>) -> bool {
 
 /// The file name of a program path in lower case.
 fn exe_name(exe: &str) -> String {
-    exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_ascii_lowercase()
+    exe.rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(exe)
+        .to_ascii_lowercase()
 }
 
 /// True when Windows marks the process as critical (IsProcessCritical).
 fn is_critical(pid: u32) -> bool {
-    let Some(h) = open(pid, PROCESS_QUERY_LIMITED_INFORMATION) else { return false };
+    let Some(h) = open(pid, PROCESS_QUERY_LIMITED_INFORMATION) else {
+        return false;
+    };
     let mut critical: BOOL = 0;
     // SAFETY: a valid process handle and a valid out pointer
     unsafe { IsProcessCritical(h.0, &mut critical) != 0 && critical != 0 }
@@ -151,7 +167,11 @@ fn explorer() -> PathBuf {
     let mut buf = [0u16; 260];
     // SAFETY: the buffer and its length in characters
     let n = unsafe { GetWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    let dir = if n > 0 && n < buf.len() { String::from_utf16_lossy(&buf[..n]) } else { r"C:\Windows".into() };
+    let dir = if n > 0 && n < buf.len() {
+        String::from_utf16_lossy(&buf[..n])
+    } else {
+        r"C:\Windows".into()
+    };
     PathBuf::from(dir).join("explorer.exe")
 }
 
@@ -186,12 +206,18 @@ pub fn post_close(pid: u32) -> usize {
         // SAFETY: a window handle given by EnumWindows and a valid out pointer
         unsafe { GetWindowThreadProcessId(hwnd, &mut p) };
         // SAFETY: the same window handle (a window gone meanwhile only makes the calls fail)
-        if p == found.pid && unsafe { IsWindowVisible(hwnd) } != 0 && unsafe { GetWindow(hwnd, GW_OWNER) }.is_null() {
+        if p == found.pid
+            && unsafe { IsWindowVisible(hwnd) } != 0
+            && unsafe { GetWindow(hwnd, GW_OWNER) }.is_null()
+        {
             found.windows.push(hwnd);
         }
         1
     }
-    let mut found = Found { pid, windows: Vec::new() };
+    let mut found = Found {
+        pid,
+        windows: Vec::new(),
+    };
     // SAFETY: `found` lives through EnumWindows (it calls `each` only during the call); posting WM_CLOSE to a window
     // that is gone fails harmlessly
     unsafe {
@@ -217,7 +243,11 @@ pub fn wait_exit(pid: u32, ms: u32) -> bool {
 
 /// Ends the process at once (unsaved work is lost).
 pub fn terminate(pid: u32, start_time: u64) -> Result<(), String> {
-    let h = open(pid, PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE).ok_or_else(open_error)?;
+    let h = open(
+        pid,
+        PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+    )
+    .ok_or_else(open_error)?;
     if start_time != 0 && creation_time(h.0).is_some_and(|t| t != start_time) {
         return Err(tr(
             "The program is no longer running (its PID now belongs to another process).",
@@ -265,11 +295,16 @@ pub fn restart_explorer(pid: u32, start_time: u64) -> Result<(), String> {
             return Ok(());
         }
     }
-    Command::new(explorer()).spawn().map(|_| ()).map_err(|e| e.to_string())
+    Command::new(explorer())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 pub fn show_in_explorer(path: &str) {
-    let _ = Command::new(explorer()).raw_arg(format!("/select,\"{path}\"")).spawn();
+    let _ = Command::new(explorer())
+        .raw_arg(format!("/select,\"{path}\""))
+        .spawn();
 }
 
 /// A folder in File Explorer, by the full path of explorer.exe.
@@ -281,7 +316,16 @@ pub fn open_folder(path: &std::path::Path) {
 pub fn shell_open(target: &str) {
     let (verb, t) = (wide("open"), wide(target));
     // SAFETY: both strings end with a NUL and live through the call
-    unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), t.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    unsafe {
+        ShellExecuteW(
+            null_mut(),
+            verb.as_ptr(),
+            t.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
 }
 
 /// One argument of a command line in quotes, read back the same by `CommandLineToArgvW` and Rust: the backslashes at
@@ -295,8 +339,12 @@ pub fn quote_arg(s: &str) -> String {
 /// work without the window, else the window. False when Windows (or the user) said no.
 pub fn relaunch_elevated(switch: Option<&str>, targets: &[PathBuf]) -> bool {
     use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
-    let Ok(exe) = std::env::current_exe() else { return false };
-    let mut params: Vec<String> = switch.map(|s| vec![s.to_string(), crate::unlock::ELEVATED.to_string()]).unwrap_or_default();
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let mut params: Vec<String> = switch
+        .map(|s| vec![s.to_string(), crate::unlock::ELEVATED.to_string()])
+        .unwrap_or_default();
     params.extend(targets.iter().map(|t| quote_arg(&t.display().to_string())));
     let (verb, exe, params) = (wide("runas"), wide(&exe), wide(params.join(" ")));
     // SAFETY: SHELLEXECUTEINFOW is plain data (all zero is valid); the strings it points to end with a NUL and live
@@ -365,7 +413,11 @@ unsafe fn icon_pixels(icon: HICON) -> Option<(Vec<u8>, usize, usize)> {
             return None;
         }
         let mut bm: BITMAP = zeroed();
-        GetObjectW(info.hbmColor, size_of::<BITMAP>() as i32, &mut bm as *mut _ as *mut c_void);
+        GetObjectW(
+            info.hbmColor,
+            size_of::<BITMAP>() as i32,
+            &mut bm as *mut _ as *mut c_void,
+        );
         let (w, h) = (bm.bmWidth, bm.bmHeight);
         if w <= 0 || h <= 0 {
             free(&info);
@@ -380,7 +432,15 @@ unsafe fn icon_pixels(icon: HICON) -> Option<(Vec<u8>, usize, usize)> {
         bi.bmiHeader.biCompression = BI_RGB;
         let mut px = vec![0u8; (w * h * 4) as usize];
         let dc = CreateCompatibleDC(null_mut());
-        let lines = GetDIBits(dc, info.hbmColor, 0, h as u32, px.as_mut_ptr() as *mut c_void, &mut bi, DIB_RGB_COLORS);
+        let lines = GetDIBits(
+            dc,
+            info.hbmColor,
+            0,
+            h as u32,
+            px.as_mut_ptr() as *mut c_void,
+            &mut bi,
+            DIB_RGB_COLORS,
+        );
         DeleteDC(dc);
         free(&info);
         if lines == 0 {
@@ -411,7 +471,11 @@ mod tests {
     #[test]
     fn explorer_by_its_full_path() {
         let e = explorer();
-        assert!(e.is_absolute() && e.ends_with("explorer.exe") && e.exists(), "{}", e.display());
+        assert!(
+            e.is_absolute() && e.ends_with("explorer.exe") && e.exists(),
+            "{}",
+            e.display()
+        );
     }
 
     #[test]

@@ -16,13 +16,23 @@ pub fn exe() -> Option<PathBuf> {
     let mut size = (buf.len() * 2) as u32;
     // SAFETY: the key and value names end with a NUL; `size` is the size of the buffer in bytes
     let r = unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut size)
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+        )
     };
     if r != 0 {
         return None;
     }
     let path = PathBuf::from(crate::locks::from_wide(&buf));
-    let named = path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("HeMiLauncher.exe"));
+    let named = path
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("HeMiLauncher.exe"));
     (named && path.is_file()).then_some(path)
 }
 
