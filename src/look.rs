@@ -22,8 +22,20 @@ pub fn dir() -> Option<PathBuf> {
     )
 }
 
+/// %AppData%\HeMi\HeMiUnlocker\Config – the settings apart from the app and its logs (the user's wish, 2026-12). What older
+/// versions kept in %AppData%\HeMi\HeMiUnlocker itself is moved there when the folder is made.
+pub fn config_dir() -> Option<PathBuf> {
+    let base = dir()?;
+    let config = base.join("Config");
+    if !config.is_dir() {
+        let _ = std::fs::create_dir_all(&config);
+        let _ = std::fs::rename(base.join("appearance.ini"), config.join("appearance.ini"));
+    }
+    Some(config)
+}
+
 fn file() -> Option<PathBuf> {
-    Some(dir()?.join("appearance.ini"))
+    Some(config_dir()?.join("appearance.ini"))
 }
 
 impl Look {
