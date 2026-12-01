@@ -31,13 +31,20 @@ struct Row {
     exe: Option<String>,
     elevation: Elevation,
     protected: bool,
+    /// Worth a look (suspect.rs): a hint, not an antivirus.
+    hints: Vec<String>,
 }
 
 impl Row {
     fn of(l: &Locker) -> Row {
         let exe = procs::exe_path(l.pid);
+        let protected = l.kind == AppKind::Critical || procs::is_protected(l.pid, exe.as_deref());
         Row {
-            protected: l.kind == AppKind::Critical || procs::is_protected(l.pid, exe.as_deref()),
+            hints: match &exe {
+                Some(e) if !protected => crate::suspect::check(e),
+                _ => Vec::new(),
+            },
+            protected,
             elevation: procs::elevation(l.pid),
             exe,
             l: l.clone(),
@@ -166,8 +173,9 @@ pub struct HeMiUnlockerApp {
 
 impl HeMiUnlockerApp {
     pub fn new(cc: &eframe::CreationContext<'_>, targets: Vec<PathBuf>) -> Self {
-        let look = crate::look::Look::load();
-        crate::i18n::set(look.language);
+        let mut look = crate::look::Look::load();
+        look.language = crate::i18n::start_shared(look.language);
+        crate::i18n::watch_shared(&cc.egui_ctx);
         let source = theme::read_source(look.theme);
         let p = theme::palette(&source);
         theme::install_fonts(&cc.egui_ctx);
@@ -1096,6 +1104,32 @@ impl HeMiUnlockerApp {
                     });
                 });
             });
+            for h in &row.hints {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(40.0);
+                    ui.label(
+                        RichText::new(glyph::WARNING.to_string())
+                            .font(theme::icon(12.0))
+                            .color(p.caution),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "{} {h}",
+                                tr("Worth a look:", "Stojí za pozornost:")
+                            ))
+                            .size(12.0)
+                            .color(p.text2),
+                        )
+                        .wrap(),
+                    )
+                    .on_hover_text(tr(
+                        "A hint, not an antivirus: good programs can do this too.",
+                        "Jen nápověda, ne antivirus: dělají to i dobré programy.",
+                    ));
+                });
+            }
             if let Some(n) = note {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -1315,6 +1349,7 @@ impl HeMiUnlockerApp {
                         );
                     }
                     crate::i18n::set(l.language);
+                    crate::i18n::write_shared(l.language);
                     if l.logging && !self.look.logging {
                         crate::log::switched(true);
                     }
@@ -1469,6 +1504,11 @@ impl HeMiUnlockerApp {
 
 impl eframe::App for HeMiUnlockerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // another HeMi app switched the shared language: this app's setting follows it
+        if self.look.language != crate::i18n::choice() {
+            self.look.language = crate::i18n::choice();
+            let _ = self.look.save();
+        }
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
         self.follow_theme(&ctx);

@@ -10,6 +10,7 @@ mod look;
 mod ownership;
 mod procs;
 mod shell_menu;
+mod suspect;
 mod theme;
 mod unlock;
 
