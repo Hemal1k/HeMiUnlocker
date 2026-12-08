@@ -127,6 +127,13 @@ pub fn is_on() -> bool {
         || read(&format!(r"{}\command", ITEMS[0]), None).is_some()
 }
 
+/// One value of a key of the user away (already gone is fine).
+pub(crate) fn delete_value(key: &str, name: &str) {
+    let (k, n) = (wide(key), wide(name));
+    // SAFETY: both names end with a NUL
+    let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, k.as_ptr(), n.as_ptr()) };
+}
+
 fn remove(key: &str) -> Result<(), String> {
     let k = wide(key);
     // SAFETY: the key name ends with a NUL

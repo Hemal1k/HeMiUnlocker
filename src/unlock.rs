@@ -165,26 +165,19 @@ pub fn toast(title: &str, text: &str) -> bool {
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
     use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
     use windows::core::HSTRING;
-    // the app id with the name and the icon of HeMiUnlocker (the icon as a file next to the settings of the user)
-    let icon = std::env::var_os("LOCALAPPDATA").map(|d| {
-        PathBuf::from(d)
-            .join("HeMi")
-            .join("HeMiUnlocker")
-            .join("HeMiUnlocker.png")
-    });
-    // written by a run without administrator rights only: the folder of the user may be changed by any program of the
-    // user (a link there would make an administrator write somewhere else); the toast works without the icon too
-    if let Some(icon) = &icon
-        && !icon.exists()
-        && !procs::self_elevated()
-    {
-        let _ = std::fs::create_dir_all(icon.parent().unwrap());
-        let _ = std::fs::write(icon, include_bytes!("../assets/HeMiUnlocker.png"));
-    }
+    // the app id with the name of HeMiUnlocker; the icon comes from the shortcut in Start (it carries the app id), so
+    // from the exe: the PNG file older versions wrote beside the settings goes (the user's wish, 2026-12-08)
     let key = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
     let _ = crate::shell_menu::write(&key, Some("DisplayName"), "HeMiUnlocker");
-    if let Some(icon) = &icon {
-        let _ = crate::shell_menu::write(&key, Some("IconUri"), &icon.display().to_string());
+    crate::shell_menu::delete_value(&key, "IconUri");
+    // removed by a run without administrator rights only: the folder of the user may be changed by any program of the
+    // user (a link there would make an administrator delete somewhere else)
+    if let Some(d) = std::env::var_os("LOCALAPPDATA")
+        && !procs::self_elevated()
+    {
+        let folder = PathBuf::from(d).join("HeMi").join("HeMiUnlocker");
+        let _ = std::fs::remove_file(folder.join("HeMiUnlocker.png"));
+        let _ = std::fs::remove_dir(folder);
     }
     let esc = |s: &str| {
         s.replace('&', "&amp;")

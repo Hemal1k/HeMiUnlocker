@@ -84,7 +84,7 @@ Name: "window"; Description: "{cm:ComponentWindow}"; Types: full
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; Components: window
 
 [Icons]
-Name: "{autoprograms}\HeMiUnlocker"; Filename: "{app}\HeMiUnlocker.exe"; Components: window
+Name: "{autoprograms}\HeMiUnlocker"; Filename: "{app}\HeMiUnlocker.exe"; AppUserModelID: "HeMi.HeMiUnlocker"; Components: window
 Name: "{autodesktop}\HeMiUnlocker"; Filename: "{app}\HeMiUnlocker.exe"; Tasks: desktopicon
 
 [Run]
