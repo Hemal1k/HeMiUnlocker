@@ -29,7 +29,8 @@ DisableDirPage=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ; the first page asks: for me only (default, no administrator) or for all users (Program Files, asks for administrator)
-PrivilegesRequiredOverridesAllowed=dialog commandline
+PrivilegesRequiredOverridesAllowed=commandline
+UsePreviousPrivileges=no
 ArchitecturesAllowed=x64compatible or arm64
 ArchitecturesInstallIn64BitMode=x64compatible or arm64
 MinVersion=10.0
@@ -59,10 +60,6 @@ en.TypeMenu=Minimal – only the items in the File Explorer menu
 cs.TypeMenu=Minimální – jen položky v nabídce Průzkumníka souborů
 en.ComponentWindow=The window of HeMiUnlocker in Start
 cs.ComponentWindow=Okno HeMiUnlockeru v nabídce Start
-en.DeleteSettings=Delete the settings of HeMiUnlocker too?
-cs.DeleteSettings=Smazat i nastavení HeMiUnlockeru?
-en.KeepSettings=Keep them to use them again when you install HeMiUnlocker later.
-cs.KeepSettings=Když je ponecháš, použijí se znovu, až HeMiUnlocker nainstaluješ později.
 
 [Files]
 ; x64, and the ARM64 program on Windows on ARM when the installer has it
@@ -114,6 +111,10 @@ Root: HKCU; Subkey: "Software\HeMi"; Flags: uninsdeletekeyifempty dontcreatekey
 Type: filesandordirs; Name: "{localappdata}\HeMi\HeMiUnlocker"
 Type: filesandordirs; Name: "{localappdata}\HeMiUnlocker"
 Type: dirifempty; Name: "{localappdata}\HeMi"
+
+; one window for the whole setup and uninstall, as in all HeMi installers (OneWindow.iss)
+#define SettingsDir "{userappdata}\HeMi\HeMiUnlocker"
+#include "OneWindow.iss"
 
 [Code]
 // Since 2026-11 the HeMi apps go into one folder HeMi, as their settings do (%AppData%\HeMi\<app>): {autopf}\HeMi\HeMiUnlocker.
@@ -188,8 +189,8 @@ begin
   if CurUninstallStep <> usPostUninstall then Exit;
   Dir := ExpandConstant('{userappdata}\HeMi\HeMiUnlocker');
   if not DirExists(Dir) then Exit;
-  if UninstallSilent then Exit;
-  if MsgBox(CustomMessage('DeleteSettings') + #13#10#13#10 + CustomMessage('KeepSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+  // the check box on the first page of the uninstall window (a quiet uninstall keeps them)
+  if DeleteWanted then
   begin
     DelTree(Dir, True, True, True);
     RemoveDir(ExpandConstant('{userappdata}\HeMi'));
