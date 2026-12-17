@@ -96,7 +96,12 @@ fn main() {
             }
         }
         let options = WindowOptions {
-            window_background: WindowBackgroundAppearance::MicaBackdrop,
+            // Mica on Windows 11 22H2 and newer; older Windows: the plain color of the window (app.rs)
+            window_background: if theme::mica() {
+                WindowBackgroundAppearance::MicaBackdrop
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
                 size(px(780.0), px(600.0)),

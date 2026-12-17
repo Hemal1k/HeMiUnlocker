@@ -1581,6 +1581,7 @@ impl Render for HeMiUnlockerApp {
             .flex_col()
             .font_family(fonts().body)
             .text_color(p.text)
+            .when(!theme::mica(), |d| d.bg(p.bg))
             .on_key_down(
                 cx.listener(|this: &mut Self, e: &KeyDownEvent, window, cx| {
                     if e.keystroke.key == "escape" {

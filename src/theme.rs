@@ -7,7 +7,8 @@ use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegGetValueW,
 };
 
 /// A color as 0xRRGGBBAA (what `gpui::rgba` takes).
@@ -363,4 +364,34 @@ pub fn style_window(hwnd: isize, p: &Palette) {
             4,
         );
     }
+}
+
+/// Mica behind the window: Windows 11 22H2 and newer (the system backdrop of DWM); older Windows get the plain color.
+pub fn mica() -> bool {
+    static MICA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MICA.get_or_init(|| {
+        let (k, v) = (
+            crate::procs::wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
+            crate::procs::wide("CurrentBuildNumber"),
+        );
+        let mut data = [0u16; 16];
+        let mut size = std::mem::size_of_val(&data) as u32;
+        // SAFETY: NUL-ended names; `size` is the size of `data` in bytes, so the API writes no more (longer fails)
+        let ok = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                k.as_ptr(),
+                v.as_ptr(),
+                RRF_RT_REG_SZ,
+                null_mut(),
+                data.as_mut_ptr() as _,
+                &mut size,
+            )
+        } == 0;
+        let n = data.iter().position(|&c| c == 0).unwrap_or(data.len());
+        ok && String::from_utf16_lossy(&data[..n])
+            .trim()
+            .parse::<u32>()
+            .is_ok_and(|b| b >= 22621)
+    })
 }
