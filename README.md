@@ -71,7 +71,7 @@ so it runs without the Visual C++ Redistributable).
 | `src\ownership.rs` | “Take ownership”: the question, the refused system places, the saved owners and permissions and “Undo”. |
 | `src\launcher.rs` | The link to HeMi Launcher for updates. |
 | `src\look.rs` | The theme and the language (`%AppData%\HeMi\HeMiUnlocker\appearance.ini`). |
-| `src\theme.rs`, `src\i18n.rs` | The Windows 11 look in egui (light / dark, accent color) and the texts in two languages. |
+| `src\theme.rs`, `src\ui.rs`, `src\i18n.rs` | The Windows 11 look in GPUI (light / dark, accent color, Mica) and the texts in two languages. |
 | `assets` | The icon and the notices of the components. |
 
 ## License
