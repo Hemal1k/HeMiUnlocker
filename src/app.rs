@@ -2133,7 +2133,7 @@ fn dropdown(
             if row.hovered() || on {
                 painter.rect_filled(
                     r,
-                    4,
+                    8,
                     if row.hovered() {
                         p.subtle_hover
                     } else {
