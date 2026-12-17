@@ -78,46 +78,51 @@ fn main() {
 
     shell_menu::repair();
 
-    gpui_kit::application().run(move |cx| {
-        gpui_kit::init(cx);
-        use gpui_kit::component::theme::{Theme, ThemeRegistry};
-        // the colors of the components (tooltips, scroll bars): HeMi Light / HeMi Dark, the window itself over Mica
-        if ThemeRegistry::global_mut(cx)
-            .load_themes_from_str(include_str!("../assets/hemi-theme.json"))
-            .is_ok()
-        {
-            let themes = ThemeRegistry::global(cx).themes();
-            if let (Some(light), Some(dark)) = (themes.get("HeMi Light"), themes.get("HeMi Dark")) {
-                let (light, dark) = (light.clone(), dark.clone());
-                Theme::update(cx, |t| {
-                    t.light_theme = light;
-                    t.dark_theme = dark;
-                });
+    // the icons the components draw (the spinner); without them they stay blank
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            use gpui_kit::component::theme::{Theme, ThemeRegistry};
+            // the colors of the components (tooltips, scroll bars): HeMi Light / HeMi Dark, the window itself over Mica
+            if ThemeRegistry::global_mut(cx)
+                .load_themes_from_str(include_str!("../assets/hemi-theme.json"))
+                .is_ok()
+            {
+                let themes = ThemeRegistry::global(cx).themes();
+                if let (Some(light), Some(dark)) =
+                    (themes.get("HeMi Light"), themes.get("HeMi Dark"))
+                {
+                    let (light, dark) = (light.clone(), dark.clone());
+                    Theme::update(cx, |t| {
+                        t.light_theme = light;
+                        t.dark_theme = dark;
+                    });
+                }
             }
-        }
-        let options = WindowOptions {
-            // Mica on Windows 11 22H2 and newer; older Windows: the plain color of the window (app.rs)
-            window_background: if theme::mica() {
-                WindowBackgroundAppearance::MicaBackdrop
-            } else {
-                WindowBackgroundAppearance::Opaque
-            },
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(780.0), px(600.0)),
-                cx,
-            ))),
-            window_min_size: Some(size(px(560.0), px(440.0))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("HeMiUnlocker".into()),
+            let options = WindowOptions {
+                // Mica on Windows 11 22H2 and newer; older Windows: the plain color of the window (app.rs)
+                window_background: if theme::mica() {
+                    WindowBackgroundAppearance::MicaBackdrop
+                } else {
+                    WindowBackgroundAppearance::Opaque
+                },
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(780.0), px(600.0)),
+                    cx,
+                ))),
+                window_min_size: Some(size(px(560.0), px(440.0))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("HeMiUnlocker".into()),
+                    ..Default::default()
+                }),
+                app_id: Some("HeMiUnlocker".into()),
                 ..Default::default()
-            }),
-            app_id: Some("HeMiUnlocker".into()),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| app::HeMiUnlockerApp::new(paths, window, cx))
-        })
-        .detach();
-    });
+            };
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| app::HeMiUnlockerApp::new(paths, window, cx))
+            })
+            .detach();
+        });
 }
